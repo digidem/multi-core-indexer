@@ -1,14 +1,11 @@
 import js from '@eslint/js'
+import { defineConfig, globalIgnores } from 'eslint/config'
 import globals from 'globals'
+import tseslint from 'typescript-eslint'
 
-export default [
-  { ignores: ['coverage/', 'types/'] },
+export default defineConfig([
+  globalIgnores(['coverage/', 'types/', 'vendor/']),
   js.configs.recommended,
-  {
-    languageOptions: {
-      ecmaVersion: 'latest',
-      sourceType: 'module',
-      globals: globals.node,
-    },
-  },
-]
+  tseslint.configs.recommended,
+  { languageOptions: { globals: globals.node } },
+])

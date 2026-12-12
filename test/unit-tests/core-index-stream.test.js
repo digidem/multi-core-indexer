@@ -130,8 +130,9 @@ test('Indexes items appended after initial index', async () => {
   await once(stream, 'drained')
   assert.deepEqual(entries, [], 'no entries before append')
   const expected = blocksToExpected(blocks, a.key)
+  const drained = once(stream, 'drained')
   await a.append(blocks)
-  await once(stream, 'drained')
+  await drained
   assert.deepEqual(entries, expected)
 })
 
@@ -191,7 +192,8 @@ test("'indexing' and 'drained' events are paired", async () => {
     [60, 100],
   ]) {
     const range = b.download({ start, end })
-    await Promise.all([range.downloaded(), throttledDrain(stream)])
+    await range.downloaded()
+    await throttledDrain(stream)
   }
 
   assert.equal(indexingEvents, idleEvents)
@@ -276,7 +278,7 @@ test('Core closed while reads are pending: blocks are skipped without error', as
   // Trigger close from inside the first read: core.close() sets `closing`
   // synchronously, so the read below rejects the same way as an in-flight
   // read of a core that is closed while indexing
-  // @ts-ignore - patching for the test
+  // @ts-expect-error - patching for the test
   a.get = (index, opts) => {
     closePromise ??= a.close()
     return originalGet(index, opts)
@@ -304,7 +306,7 @@ test('A core read failure not caused by closing destroys the stream', async (t) 
   // storage layer (RocksDB) is native code whose failures cannot be injected
   // from a test, but its failure mode at this boundary is a rejected get()
   // on a core that is not closing
-  // @ts-ignore - patching for the test
+  // @ts-expect-error - patching for the test
   a.get = (index, opts) =>
     index === 3 ? Promise.reject(readError) : originalGet(index, opts)
   const stream = new CoreIndexStream(a, () => new ram(), false)
@@ -318,7 +320,7 @@ test('A core read failure not caused by closing destroys the stream', async (t) 
 test('A core that fails to open destroys the stream with HYPERCORE_ERROR', async () => {
   const a = await create()
   const updateError = new Error('update failed')
-  // @ts-ignore - patching for the test
+  // @ts-expect-error - patching for the test
   a.update = () => Promise.reject(updateError)
   const stream = new CoreIndexStream(a, () => new ram(), false)
   stream.resume()

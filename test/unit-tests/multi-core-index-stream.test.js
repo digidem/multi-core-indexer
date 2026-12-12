@@ -259,7 +259,7 @@ test("'destroying' is emitted synchronously when a source starts dying", async (
   assert.equal(
     emitted,
     1,
-    "forwarded from the source's predestroy, before its teardown completes"
+    "forwarded from the source's predestroy, before its teardown completes",
   )
   // catch: once() rejects on the 'error' event emitted before 'close'
   await once(multi, 'close').catch(() => {})
@@ -276,7 +276,7 @@ test('addStream() after destroy() throws', async () => {
   assert.throws(
     () => multi.addStream(streamB),
     /Cannot add stream/,
-    'a stream added during teardown would never be destroyed'
+    'a stream added during teardown would never be destroyed',
   )
   // catch: once() rejects on the 'error' event emitted before 'close'
   await once(multi, 'close').catch(() => {})
