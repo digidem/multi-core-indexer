@@ -1,14 +1,10 @@
 # multi-core-indexer
 
-[![Node.js CI](https://github.com/digidem/multi-core-indexer/workflows/Node.js%20CI/badge.svg)](https://github.com/digidem/multi-core-indexer/actions/workflows/node.js.yml)
-[![Coverage Status](https://coveralls.io/repos/github/digidem/multi-core-indexer/badge.svg)](https://coveralls.io/github/digidem/multi-core-indexer)
+[![Test](https://github.com/digidem/multi-core-indexer/actions/workflows/test.yml/badge.svg)](https://github.com/digidem/multi-core-indexer/actions/workflows/test.yml)
+[![codecov](https://codecov.io/gh/digidem/multi-core-indexer/graph/badge.svg)](https://codecov.io/gh/digidem/multi-core-indexer)
 [![Npm package version](https://img.shields.io/npm/v/multi-core-indexer)](https://npmjs.com/package/multi-core-indexer)
 
-**⚠️ This is an Alpha release and the API will likely change. Do not use in
-production. ⚠️**
-
-Index one or more
-[hypercores](https://github.com/hypercore-protocol/hypercore-next)
+Index one or more [hypercores](https://github.com/holepunchto/hypercore)
 
 You can use this module to index one or more hypercores. The `batch()` function
 will be called with every downloaded entry in the hypercore(s), and will be
@@ -16,10 +12,13 @@ called as new entries are downloaded or appended. The index state is persisted,
 so indexing will continue where it left off between restarts.
 
 This module is useful if you want to create an index of items in multiple
-[Hypercores](https://github.com/hypercore-protocol/hypercore-next). There is no
+[Hypercores](https://github.com/holepunchto/hypercore). There is no
 guarantee of ordering, so the indexer needs to be able to index unordered data.
 Sparse hypercores are supported, and undownloaded entries in the hypercore will
 be indexed when they are downloaded.
+
+Hypercores are treated as append-only: if a hypercore is truncated, blocks
+appended in place of the removed ones are not indexed.
 
 ## Table of Contents
 
@@ -37,34 +36,29 @@ be indexed when they are downloaded.
 npm install multi-core-indexer
 ```
 
-This is an [ES module](https://nodejs.org/api/esm.html). CommonJS consumers on
-Node >= 20.19 can `require()` it, but get the module namespace, so the indexer
-is at `require('multi-core-indexer').default`.
+Requires Node 24 or later and Hypercore 11, which is a peer dependency.
+
+This is an [ES module](https://nodejs.org/api/esm.html). CommonJS consumers can
+`require()` it, but get the module namespace, so the indexer is at
+`require('multi-core-indexer').default`.
 
 ## Usage
 
 ```js
-import MultiCoreIndexer from 'multi-core-indexer'
-import raf from 'random-access-file'
 import Hypercore from 'hypercore'
+import MultiCoreIndexer from 'multi-core-indexer'
 
-function createStorage(key) {
-  return raf(`./${key}`)
-}
-
-function batch(entries) {
+async function batch(entries) {
   for (const { key, block, index } of entries) {
-    console.log(`Block ${index} of core ${key.toString('hex')} is ${block})
+    console.log(`Block ${index} of core ${key.toString('hex')} is ${block}`)
   }
 }
 
-const cores = [
-  new Hypercore('./core1'),
-  new Hypercore('./core2'),
-]
+const cores = [new Hypercore('./core1'), new Hypercore('./core2')]
 
-const indexer = new MultiCoreIndex(cores, { storage: createStorage, batch })
+const indexer = new MultiCoreIndexer(cores, { storage: './index-state', batch })
 
+await indexer.idle()
 ```
 
 ## API
@@ -76,7 +70,7 @@ const indexer = new MultiCoreIndex(cores, { storage: createStorage, batch })
 _Required_\
 Type: `Array<Hypercore>`
 
-An array of [Hypercores](https://github.com/hypercore-protocol/hypercore-next)
+An array of [Hypercores](https://github.com/holepunchto/hypercore)
 to index. All Hypercores must share the same value encoding (`binary`, `utf-8`
 or `json`).
 
@@ -105,13 +99,17 @@ delivered again on the next start. `batch` must therefore be idempotent. If
 #### opts.storage
 
 _Required_\
-Type: `(key: string) => RandomAccessStorage`
+Type: `string | (name: string) => RandomAccessStorage`
 
-A function that will be called with a hypercore public key as a hex-encoded
-string, that should return a
-[random-access-storage](https://github.com/random-access-storage) instance. This
-is used to store the index state of each hypercore. (Index state is stored as a
-bitfield).
+Where to store the index state of each hypercore (a bitfield of the blocks that
+have been indexed). Either the path of a folder, or a function that returns a
+[random-access-storage](https://github.com/random-access-storage) instance for
+a given name. The name is derived from the hypercore's discovery key and
+includes `/` separators, e.g. `1e/2e/1e2ea009…`.
+
+Index state is written after each call to `batch` resolves, so it survives the
+process being killed. The write follows the `idle` event rather than preceding
+it.
 
 #### opts.reindex
 
@@ -126,17 +124,7 @@ scratch.
 _Optional_\
 Type: `number`
 
-The max size of each batch in bytes.
-
-#### opts.byteLength
-
-_Optional_\
-Type: `(entry: { key: Buffer, block: Buffer | string | Json, index: number }) => number`
-
-Optional function that calculates the byte size of input data. By default, if
-the value encoding of the underlying Hypercore is `binary` or `utf-8`, this will
-be the byte length of all the blocks in the batch. If the value encoding is
-`json` then this will be the number of entries in a batch.
+The maximum number of entries passed to each call to `batch`. Defaults to `100`.
 
 ### indexer.state
 
