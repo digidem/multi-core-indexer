@@ -47,6 +47,9 @@ the same tick as `batch()` resolving, which `@comapeo/core` relies on. Awaiting
 the write before the next batch means a storage failure stops the pipeline
 rather than going unnoticed.
 
+`close()` lets a batch that is in flight finish these steps before it closes
+storage.
+
 Delivery is therefore at-least-once: entries in a batch that had not finished,
 or whose state write had not completed, are delivered again on the next start.
 

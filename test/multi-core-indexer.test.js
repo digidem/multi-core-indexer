@@ -1148,7 +1148,7 @@ test('Core read failure is emitted as an indexer error', async () => {
   assert.equal(indexer.state.current, 'closed')
 })
 
-test('Entries in an unfinished batch when closing are re-delivered on restart', async () => {
+test('A batch in flight when closing is persisted, and not delivered again on restart', async () => {
   const coreDir = createTempDir()
   const storageDir = createTempDir()
   const core = trackCore(new Hypercore(coreDir))
@@ -1176,6 +1176,8 @@ test('Entries in an unfinished batch when closing are re-delivered on restart', 
   })
   await batchStarted.promise
   const closePromise = indexer1.close()
+  // Give close() time to get as far as it can while the batch is in flight
+  await delay(50)
   batchGate.resolve()
   await closePromise
   assert.ok(heldCount > 0, 'test setup: a batch was in flight at close')
@@ -1199,9 +1201,10 @@ test('Entries in an unfinished batch when closing are re-delivered on restart', 
     expected,
     'every entry is delivered at least once across restarts',
   )
-  assert.ok(
-    all.length - expected.length <= heldCount,
-    'only entries from the unfinished batch are delivered again',
+  assert.equal(
+    all.length,
+    expected.length,
+    'the batch that finished during close() is not delivered again',
   )
 })
 
