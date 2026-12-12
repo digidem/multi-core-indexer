@@ -230,10 +230,10 @@ machine-readable `code` property (created with
 [custom-error-creator](https://github.com/digidem/custom-error-creator)).
 Match on `error.code` rather than on the message, which may change between
 versions. The error classes are also exported from
-`multi-core-indexer/error.js` for `instanceof` checks:
+`multi-core-indexer/errors.js` for `instanceof` checks:
 
 ```js
-import { BatchError } from 'multi-core-indexer/error.js'
+import { BatchError } from 'multi-core-indexer/errors.js'
 
 indexer.on('error', (err) => {
   if (err instanceof BatchError) {
