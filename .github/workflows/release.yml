@@ -59,16 +59,19 @@ jobs:
           build-command: |
             npm ci
 
-  # On a successful publish (optic publishes when its release PR merges into
-  # main), tell downstream repos to fast-track the bump of this package, rather
+  # On a successful publish of a full release (optic publishes when its release
+  # PR merges into main), tell downstream repos to fast-track the bump of this package, rather
   # than waiting for their daily Dependabot run. Receiver: digidem/comapeo-core-react-native.
   notify-downstream:
     needs: release
     if: >-
       needs.release.result == 'success' &&
       github.event_name == 'pull_request' &&
-      github.event.pull_request.merged == true
+      github.event.pull_request.merged == true &&
+      !contains(github.event.pull_request.head.ref, '-pre.')
     runs-on: ubuntu-latest
+    # Only the release bot's token is used
+    permissions: {}
     strategy:
       fail-fast: false
       matrix:
