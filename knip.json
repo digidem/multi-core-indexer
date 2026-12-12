@@ -2,5 +2,9 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": ["benchmarks/*.js"],
   "ignore": ["types/**"],
-  "ignoreDependencies": ["random-access-file", "random-access-memory"]
+  "ignoreDependencies": [
+    "hypercore",
+    "random-access-file",
+    "random-access-memory"
+  ]
 }
