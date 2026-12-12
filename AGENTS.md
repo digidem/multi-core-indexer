@@ -19,12 +19,17 @@ test with `--test-name-pattern`.
 
 ## Layout
 
-`index.js` is the public `MultiCoreIndexer`. It pipes a `MultiCoreIndexStream`
-(`lib/`, merges one `CoreIndexStream` per core) into a writable that calls
-`batch()`. `lib/bitfield.js` persists which blocks are indexed, one file per
-core. Types are emitted to `types/` on pack; `lib/types.ts` holds the shared
-ones. Hypercore and random-access-\* types come from `@digidem/types` through
-`paths` in `tsconfig.json`.
+`index.js` is the public `MultiCoreIndexer`; the streams it pipes together and
+the bitfield that persists index state are in `lib/`. Types are emitted to
+`types/` on pack; `lib/types.ts` holds the shared ones. Hypercore and
+random-access-\* types come from `@digidem/types` through `paths` in
+`tsconfig.json`.
+
+- Before changing anything in `lib/`, read [docs/architecture.md](docs/architecture.md):
+  the pipeline, what happens to one batch, state and events, the on-disk format.
+- Before changing anything for speed, read [docs/performance.md](docs/performance.md):
+  what has been measured and how, and what was checked and left alone. Add new
+  measurements there.
 
 ## Invariants
 
@@ -52,7 +57,6 @@ ones. Hypercore and random-access-\* types come from `@digidem/types` through
 - Test through `MultiCoreIndexer` and wait with `indexer.idle()`. The stream
   classes are internal; give them a unit test only for behaviour that cannot be
   reached from the public API.
-- Measure before changing anything for speed: `npm run bench`.
 - Conventional Commits, with `!` for breaking changes. PR titles become the
   release notes, so they follow the same format.
 
