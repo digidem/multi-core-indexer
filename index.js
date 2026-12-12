@@ -42,6 +42,8 @@ export default class MultiCoreIndexer extends TypedEmitter {
   #pendingIdle
   /** @type {Promise<void>} */
   #streamsClosed
+  /** @type {Promise<void>} */
+  #writeStreamClosed
   /** @type {Promise<void> | undefined} */
   #closePromise
   #pipelineDyingBeforeClose = false
@@ -82,6 +84,9 @@ export default class MultiCoreIndexer extends TypedEmitter {
       highWaterMark: maxBatch,
       byteLength: () => 1,
       predestroy: () => this.#handlePipelineDying(),
+    })
+    this.#writeStreamClosed = new Promise((resolve) => {
+      this.#writeStream.once('close', resolve)
     })
     // The pipe callback fires exactly once, after both streams have closed:
     // with null after a clean teardown (destroyed by close()), or with the
@@ -166,6 +171,9 @@ export default class MultiCoreIndexer extends TypedEmitter {
     this.#indexStream.off('indexing', this.#emitStateBound)
     this.#indexStream.off('drained', this.#emitStateBound)
     this.#writeStream.destroy()
+    // A batch in flight finishes first: destroying the index stream closes
+    // the storage that batch's index state is about to be written to
+    await this.#writeStreamClosed
     this.#indexStream.destroy()
     await this.#streamsClosed
     this.#pendingIdle?.resolve()
