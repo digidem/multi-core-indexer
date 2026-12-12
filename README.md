@@ -141,7 +141,8 @@ Type: `Hypercore`
 
 Add a hypercore to the indexer. Must have the same value encoding as other
 hypercores already in the indexer. Adding a hypercore that is already in
-the indexer, or another session of it, does nothing.
+the indexer does nothing. Add only one session of each hypercore: a second
+session is a different object, and every block would be delivered twice.
 
 Throws an error with code `INDEXER_CLOSED` if called after the indexer is
 closed or has errored.

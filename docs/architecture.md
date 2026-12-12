@@ -91,3 +91,9 @@ files for every core in the indexer.
 - **Truncated cores.** Blocks appended in place of truncated ones have indexes
   that are already marked as delivered, so they are never indexed.
 - **Removing a core** from a running indexer.
+- **Two sessions of one core.** A Hypercore instance that is added twice is
+  ignored the second time, but another session of the same core is a different
+  object and gets its own stream, so every block is delivered twice. Comparing
+  by key instead was tried and dropped: the key is only known once the core is
+  ready, by which point the duplicate stream has started opening the shared
+  state file, and the stream that is kept stops when its own session closes.
