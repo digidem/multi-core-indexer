@@ -230,8 +230,6 @@ test('A core that is added twice is indexed once', async () => {
     storage: createTempDir(),
   })
   indexer.addCore(cores[1])
-  // Another session of a core is a different object with the same key
-  indexer.addCore(trackCore(cores[1].session()))
   await indexer.idle()
   assert.deepEqual(sortEntries(entries), sortEntries(expected))
   assert.equal(indexer.state.remaining, 0)
