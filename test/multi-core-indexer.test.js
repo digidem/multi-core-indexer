@@ -364,17 +364,30 @@ test('Maintains index state (file storage)', async () => {
 test('Index state is persisted without close() (process killed)', async () => {
   const cores = await createMultiple(3)
   await generateFixtures(cores, 10)
-  const storage = ram.reusable()
+  const storageDir = createTempDir()
+  const stateWritten = pDefer()
+  let writes = 0
+  /** @param {string} name */
+  function createStorage(name) {
+    const storage = new RandomAccessFile(name, { directory: storageDir })
+    const write = storage.write.bind(storage)
+    storage.write = (offset, data, cb) =>
+      write(offset, data, (err) => {
+        cb?.(err)
+        if (++writes === cores.length) stateWritten.resolve()
+      })
+    return storage
+  }
 
   const indexer1 = new MultiCoreIndexer(cores, {
     // Async, so the read that delivered these entries has finished by the
     // time they are marked as indexed
     batch: () => delay(1),
-    storage,
+    storage: createStorage,
   })
   await indexer1.idle()
-  // State is written just after 'idle': memory storage completes within a tick
-  await new Promise((resolve) => setImmediate(resolve))
+  // State is written just after 'idle': one write for each core
+  await stateWritten.promise
   // indexer1 is deliberately left open until the end of the test
 
   /** @type {Entry[]} */
@@ -383,7 +396,7 @@ test('Index state is persisted without close() (process killed)', async () => {
     batch: async (data) => {
       entries.push(...data)
     },
-    storage,
+    storage: storageDir,
   })
   await indexer2.idle()
   assert.deepEqual(entries, [], 'nothing is indexed a second time')
@@ -1212,6 +1225,21 @@ test('A core that fails to open is emitted as a HYPERCORE_ERROR', async () => {
   assert.equal(err.code, 'HYPERCORE_ERROR')
   assert.equal(err.cause, updateError)
   await indexer.close()
+})
+
+test('A core that fails to become ready is emitted as a HYPERCORE_ERROR', async () => {
+  const core = trackCore(new Hypercore(createTempDir()))
+  const readyError = new Error('ready failed')
+  core.ready = () => Promise.reject(readyError)
+  const indexer = new MultiCoreIndexer([core], {
+    batch: async () => {},
+    storage: createTempDir(),
+  })
+  const [err] = await once(indexer, 'error')
+  assert.equal(err.code, 'HYPERCORE_ERROR')
+  assert.equal(err.cause, readyError)
+  await indexer.close()
+  assert.equal(indexer.state.current, 'closed')
 })
 
 test('Storage that fails to open is emitted as a STORAGE_ERROR', async () => {
