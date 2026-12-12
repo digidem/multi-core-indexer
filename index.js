@@ -288,6 +288,11 @@ export default class MultiCoreIndexer extends TypedEmitter {
     // includes the reads from the index streams
     this.#rateMeasurementStart = Date.now()
     this.#emitState()
+    // Without this, state is only persisted by close(), so a process that is
+    // killed (the norm for a mobile app) would re-index on its next start.
+    // Awaited after emitting state: consumers rely on 'idle' firing in the
+    // same tick as the batch function resolving.
+    await this.#indexStream.flush()
   }
 
   #emitState() {

@@ -158,13 +158,17 @@ test('bitfield - failed flush is retried by the next flush', async function () {
   b.set(10, true)
   b.set(40000, true)
   storage.failWrites = true
-  await assert.rejects(() => b.flush(), /write failed/)
+  const failedFlush = b.flush()
+  // Re-dirties a page while its failing write is in flight
+  b.set(11, true)
+  await assert.rejects(failedFlush, /write failed/)
   storage.failWrites = false
   await b.flush()
   await closeStorage(storage)
 
   const reloaded = await Bitfield.open(createRAM('bitfield'))
   assert.ok(reloaded.get(10), 'bit is persisted by the retried flush')
+  assert.ok(reloaded.get(11), 'bit set during the failed flush is persisted')
   assert.ok(reloaded.get(40000), 'bit on another page is persisted too')
 })
 

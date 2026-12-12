@@ -215,7 +215,7 @@ test('Maintains index state', async (t) => {
       indexStream.setIndexed(index)
     })
     await throttledDrain(indexStream)
-    indexStream.destroy()
+    await destroyStream(indexStream)
   }
 
   const indexStreams = cores.map(
