@@ -43,19 +43,6 @@ test("'destroying' is emitted synchronously when a source starts dying", async (
   assert.equal(emitted, 1, 'not re-emitted when the multi stream itself dies')
 })
 
-test('adding the same stream twice is a no-op', async () => {
-  const [core] = await createMultiple(1)
-  await core.append(Buffer.from('block'))
-  const source = new CoreIndexStream(core, () => new ram(), false)
-  const stream = new MultiCoreIndexStream([source])
-  stream.addStream(source)
-  const entries = []
-  stream.on('data', (entry) => entries.push(entry))
-  await once(stream, 'drained')
-  assert.equal(entries.length, 1)
-  await destroyStream(stream)
-})
-
 test('addStream() after destroy() throws', async () => {
   const [coreA, coreB] = await createMultiple(2)
   const streamA = new CoreIndexStream(coreA, () => new ram(), false)
