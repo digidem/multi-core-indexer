@@ -1,12 +1,12 @@
-name: release
+name: Release
 
 on:
   workflow_dispatch:
     inputs:
       semver:
-        description: "The semver to use"
+        description: The semver to use
         required: true
-        default: "auto"
+        default: auto
         type: choice
         options:
           - auto
@@ -14,54 +14,69 @@ on:
           - minor
           - major
           - prerelease
-          # - prepatch
-          # - preminor
-          # - premajor
+          - prepatch
+          - preminor
+          - premajor
   pull_request:
     types: [closed]
-    branches: [main]
 
 jobs:
   release:
+    # Runs when the workflow is started by hand, and again when optic's release
+    # PR is closed (merging it publishes). Prereleases may come from any
+    # branch; full releases only from the default branch.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.user.login == 'optic-release-automation[bot]'
-        && startsWith(github.event.pull_request.title, '[OPTIC-RELEASE-AUTOMATION]')
-        && (!github.event.pull_request.merged
-          || github.event.pull_request.base.ref == 'main'
-          || contains(github.event.pull_request.head.ref, '-pre.')))
+      ${{
+        (
+          github.event_name == 'workflow_dispatch' &&
+          (
+            startsWith(inputs.semver, 'pre') ||
+            github.ref_name == github.event.repository.default_branch
+          )
+        ) ||
+        (
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.user.login == 'optic-release-automation[bot]' &&
+          (
+            github.event.pull_request.base.ref == github.event.repository.default_branch ||
+            contains(github.event.pull_request.head.ref, '-pre.')
+          )
+        )
+      }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
       issues: write
       pull-requests: write
+      id-token: write
     steps:
-      - uses: nearform-actions/optic-release-automation-action@a2785548e8bdafab7e628c2317b604278e460434 # v4.12.2
+      - uses: nearform-actions/optic-release-automation-action@212ac6a8d5c859eb7683ddb3dbbbd52a6084f30c # v4.13.0
         with:
-          commit-message: "Release {version}"
+          commit-message: 'chore: release {version}'
           sync-semver-tags: false
-          access: "public"
-          # This prefix is added before the prerelease number, e.g. `v3.0.0-pre.0`
-          prerelease-prefix: "pre"
+          access: public
+          # e.g. v3.0.0-pre.0
+          prerelease-prefix: pre
           semver: ${{ github.event.inputs.semver }}
-          # Prereleases are published under the `alpha` npm dist-tag
           npm-tag: ${{ startsWith(github.event.inputs.semver, 'pre') && 'next' || 'latest' }}
-          # Don't notify linked issues
           notify-linked-issues: false
           publish-mode: oidc
           build-command: |
             npm ci
 
-  # On a successful publish (optic publishes when its release PR merges into
-  # main), tell downstream repos to fast-track the bump of this package, rather
-  # than waiting for their daily Dependabot run. Receiver: digidem/comapeo-core-react-native.
+  # On a successful publish of a full release, tell downstream repos to
+  # fast-track the bump of this package, rather than waiting for their daily
+  # Dependabot run. Receiver: digidem/comapeo-core-react-native.
   notify-downstream:
     needs: release
     if: >-
       needs.release.result == 'success' &&
       github.event_name == 'pull_request' &&
-      github.event.pull_request.merged == true
+      github.event.pull_request.merged == true &&
+      !contains(github.event.pull_request.head.ref, '-pre.')
     runs-on: ubuntu-latest
+    # Only the release bot's token is used
+    permissions: {}
     strategy:
       fail-fast: false
       matrix:
@@ -72,7 +87,7 @@ jobs:
       - uses: actions/create-github-app-token@v3
         id: token
         with:
-          app-id: ${{ vars.RELEASE_BOT_APP_ID }}
+          client-id: ${{ vars.RELEASE_BOT_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
           owner: ${{ matrix.downstream.owner }}
           repositories: ${{ matrix.downstream.repo }}

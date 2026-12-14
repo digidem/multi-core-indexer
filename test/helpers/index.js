@@ -142,10 +142,6 @@ export function throttledDrain(emitter) {
   return throttledStreamEvent(emitter, 'drained')
 }
 
-export function throttledIdle(emitter) {
-  return throttledStreamEvent(emitter, 'idle')
-}
-
 /**
  * @param {EventEmitter} emitter
  * @param {string} eventName
@@ -167,6 +163,8 @@ function throttledStreamEvent(emitter, eventName) {
 
     emitter.on(eventName, onEvent)
     emitter.on('indexing', onIndexing)
+    // The event may already have fired before the listener was attached
+    if ('drained' in emitter && emitter.drained) onEvent()
     function onIndexing() {
       clearTimeout(timeoutId)
     }
@@ -231,15 +229,4 @@ export async function createMultiple(n) {
     cores.push(await create())
   }
   return cores
-}
-
-/** @param {Entry[]} e */
-export function logEntries(e) {
-  console.log(
-    sortEntries(e).map((e) => ({
-      key: e.key.toString('hex'),
-      block: e.block.toString(),
-      index: e.index,
-    })),
-  )
 }

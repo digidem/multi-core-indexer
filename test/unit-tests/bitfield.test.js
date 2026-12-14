@@ -49,7 +49,7 @@ test('bitfield - open rejects if reading storage fails', async function () {
   await b.flush()
 
   const readError = new Error('read failed')
-  // @ts-ignore - patching the internal read method to fail
+  // @ts-expect-error - patching the internal read method to fail
   storage._read = (req) => {
     process.nextTick(() => req.callback(readError))
   }
@@ -146,7 +146,7 @@ test('bitfield - bits set during in-flight flush are persisted', async function 
   assert.ok(reloaded.get(20), 'bit set during in-flight flush is persisted')
   assert.ok(
     reloaded.get(40000),
-    'bit on another page set during in-flight flush is persisted'
+    'bit on another page set during in-flight flush is persisted',
   )
 })
 

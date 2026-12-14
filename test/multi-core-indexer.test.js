@@ -999,7 +999,7 @@ test('Index storage write failure (disk full) is emitted as an error', async () 
     storage: () => {
       const storage = new ram()
       const originalWrite = storage._write.bind(storage)
-      // @ts-ignore - patching the internal write method to fail on demand
+      // @ts-expect-error - patching the internal write method to fail on demand
       storage._write = (req) => {
         if (failWrites) {
           process.nextTick(() => req.callback(storageError))
@@ -1051,7 +1051,7 @@ test('Core read failure is emitted as an indexer error', async () => {
   const originalGet = core.get.bind(core)
   // Simulate a storage-level read failure for a single block (see the
   // equivalent core-index-stream unit test for why get() is patched)
-  // @ts-ignore - patching for the test
+  // @ts-expect-error - patching for the test
   core.get = (index, opts) =>
     index === 5 ? Promise.reject(readError) : originalGet(index, opts)
   const indexer = new MultiCoreIndexer(cores, {
