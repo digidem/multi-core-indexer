@@ -359,6 +359,59 @@ test('Maintains index state (file storage)', async () => {
   })
 })
 
+test('Index state is persisted without close() (process killed)', async () => {
+  const cores = await createMultiple(3)
+  await generateFixtures(cores, 10)
+  const storage = ram.reusable()
+
+  const indexer1 = new MultiCoreIndexer(cores, {
+    // Async, so the read that delivered these entries has finished by the
+    // time they are marked as indexed
+    batch: () => delay(1),
+    storage,
+  })
+  await indexer1.idle()
+  // State is written just after 'idle': memory storage completes within a tick
+  await new Promise((resolve) => setImmediate(resolve))
+  // indexer1 is deliberately left open until the end of the test
+
+  /** @type {Entry[]} */
+  const entries = []
+  const indexer2 = new MultiCoreIndexer(cores, {
+    batch: async (data) => {
+      entries.push(...data)
+    },
+    storage,
+  })
+  await indexer2.idle()
+  assert.deepEqual(entries, [], 'nothing is indexed a second time')
+  await indexer2.close()
+  await indexer1.close()
+})
+
+test("'idle' does not wait for index state to be written", async () => {
+  const cores = await createMultiple(1)
+  await generateFixtures(cores, 10)
+  /** @type {Array<() => void>} */
+  const heldWrites = []
+  const indexer = new MultiCoreIndexer(cores, {
+    batch: async () => {},
+    storage: () => {
+      const storage = new ram()
+      const originalWrite = storage._write.bind(storage)
+      // @ts-expect-error - patching the internal write method to hold writes
+      storage._write = (req) => heldWrites.push(() => originalWrite(req))
+      return storage
+    },
+  })
+  // Would never resolve if 'idle' waited for the held write
+  await indexer.idle()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(heldWrites.length, 1, 'the write is still pending')
+  for (const release of heldWrites) release()
+  await indexer.close()
+})
+
 test('Entries are re-indexed if index storage reset', async () => {
   const cores = await createMultiple(5)
   const expected = await generateFixtures(cores, 1000)
@@ -1017,17 +1070,6 @@ test('Index storage write failure (disk full) is emitted as an error', async () 
   indexer.on('error', (error) => errors.push(error))
   const errorPromise = once(indexer, 'error')
   await generateFixtures(cores, 10)
-  // The failing writes surface on the next flush of index state. Whether the
-  // flush after this batch has anything to write depends on timing, so
-  // trigger another read cycle if the indexer managed to reach idle
-  const raced = await Promise.race([
-    errorPromise.then(() => 'error'),
-    indexer.idle().then(
-      () => 'idle',
-      () => 'error',
-    ),
-  ])
-  if (raced === 'idle') await generateFixtures(cores, 10)
   const [err] = await errorPromise
   assert.equal(err.code, 'STORAGE_ERROR', 'emitted as a STORAGE_ERROR')
   assert.equal(err.cause, storageError, 'the storage error is the cause')
