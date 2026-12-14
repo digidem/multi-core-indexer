@@ -25,8 +25,8 @@
     "test:types": "tsc",
     "test:lint": "eslint",
     "test:unused": "knip",
-    "test:unit": "node --test --test-concurrency=1 \"test/**/*.test.js\"",
-    "coverage": "c8 --reporter=lcov --reporter=text node --test --test-concurrency=1 \"test/**/*.test.js\"",
+    "test:unit": "node --test --test-timeout=60000 \"test/**/*.test.js\"",
+    "coverage": "c8 --reporter=lcov --reporter=text node --test --test-timeout=60000 \"test/**/*.test.js\"",
     "check:pkg": "npm run prepack && publint && attw --pack --profile esm-only",
     "bench": "node benchmarks/multi-core-indexer.js"
   },
