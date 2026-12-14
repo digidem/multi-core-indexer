@@ -1,0 +1,94 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      semver:
+        description: The semver to use
+        required: true
+        default: patch
+        type: choice
+        options:
+          - patch
+          - minor
+  pull_request:
+    types: [closed]
+    branches: [1.x]
+
+jobs:
+  release:
+    # Runs when the workflow is started by hand from 1.x, and again when optic's
+    # release PR is closed (merging it publishes).
+    if: >-
+      ${{
+        (
+          github.event_name == 'workflow_dispatch' &&
+          github.ref_name == '1.x'
+        ) ||
+        (
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.user.login == 'optic-release-automation[bot]'
+        )
+      }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      id-token: write
+    steps:
+      # npm installs `latest` in preference to a newer version when it satisfies
+      # the range, so 1.x has to be `latest` until 2.0.0 is.
+      - name: Choose the npm tag
+        id: npm-tag
+        run: |
+          latest=$(npm view multi-core-indexer dist-tags.latest)
+          case "$latest" in
+            1.*) echo "tag=latest" ;;
+            ?*) echo "tag=latest-1" ;;
+            *) echo "Could not read the latest version" >&2; exit 1 ;;
+          esac >> "$GITHUB_OUTPUT"
+      - uses: nearform-actions/optic-release-automation-action@212ac6a8d5c859eb7683ddb3dbbbd52a6084f30c # v4.13.0
+        with:
+          commit-message: 'chore: release {version}'
+          sync-semver-tags: false
+          access: public
+          semver: ${{ github.event.inputs.semver }}
+          npm-tag: ${{ steps.npm-tag.outputs.tag }}
+          notify-linked-issues: false
+          publish-mode: oidc
+          build-command: |
+            npm ci
+
+  # On a successful publish, tell downstream repos to fast-track the bump of this
+  # package, rather than waiting for their daily Dependabot run. Receiver:
+  # digidem/comapeo-core-react-native.
+  notify-downstream:
+    needs: release
+    if: >-
+      needs.release.result == 'success' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    # Only the release bot's token is used
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        downstream:
+          - owner: digidem
+            repo: comapeo-core-react-native
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: token
+        with:
+          client-id: ${{ vars.RELEASE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          owner: ${{ matrix.downstream.owner }}
+          repositories: ${{ matrix.downstream.repo }}
+      - env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          gh api repos/${{ matrix.downstream.owner }}/${{ matrix.downstream.repo }}/dispatches \
+            -f event_type=first-party-release \
+            -f 'client_payload[package]=multi-core-indexer'
