@@ -53,6 +53,8 @@ test('adding the same stream twice is a no-op', async () => {
   stream.on('data', (entry) => entries.push(entry))
   await once(stream, 'drained')
   assert.equal(entries.length, 1)
+  stream.addStream(source)
+  assert.equal(stream.drained, true, 'not waiting for the stream again')
   await destroyStream(stream)
 })
 

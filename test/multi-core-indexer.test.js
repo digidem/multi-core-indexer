@@ -20,7 +20,7 @@ import {
   generateFixture,
   generateFixtures,
   createMultiple,
-  sortEntries,
+  assertSameEntries,
   uniqueEntries,
 } from './helpers/index.js'
 import { testKeypairs, expectedStorageNames } from './fixtures.js'
@@ -89,7 +89,7 @@ test('Indexes all items already in a core', async () => {
     storage: createStorage,
   })
   await indexer.idle()
-  assert.deepEqual(sortEntries(entries), sortEntries(expected))
+  assertSameEntries(entries, expected)
   for (const core of cores) {
     const indexes = entries
       .filter((entry) => entry.key.equals(core.key))
@@ -121,7 +121,7 @@ test('Indexes all items already in a core (some empty cores)', async () => {
     storage: createTempDir(),
   })
   await indexer.idle()
-  assert.deepEqual(sortEntries(entries), sortEntries(expected))
+  assertSameEntries(entries, expected)
   await indexer.close()
 })
 
@@ -138,11 +138,11 @@ test('idle() can be awaited more than once, and when already idle', async () => 
     storage: createTempDir(),
   })
   await Promise.all([indexer.idle(), indexer.idle(), indexer.idle()])
-  assert.deepEqual(sortEntries(entries), sortEntries(expected))
+  assertSameEntries(entries, expected)
   await indexer.idle()
-  assert.deepEqual(
-    sortEntries(entries),
-    sortEntries(expected),
+  assertSameEntries(
+    entries,
+    expected,
     'idle() when already idle resolves without indexing anything',
   )
   await indexer.close()
@@ -161,7 +161,7 @@ test('Indexes items appended after initial index', async () => {
   })
   const expected = await generateFixtures(cores, 100)
   await indexer.idle()
-  assert.deepEqual(sortEntries(entries), sortEntries(expected))
+  assertSameEntries(entries, expected)
   await indexer.close()
 })
 
@@ -204,17 +204,14 @@ test('Indexes cores added with addCore method', async () => {
   })
   const initialExpected = await generateFixtures(cores, 100)
   await indexer.idle()
-  assert.deepEqual(sortEntries(entries), sortEntries(initialExpected))
+  assertSameEntries(entries, initialExpected)
   const newCores = await createMultiple(5)
   for (const core of newCores) {
     indexer.addCore(core)
   }
   const expected = await generateFixtures([...cores, ...newCores], 100)
   await indexer.idle()
-  assert.deepEqual(
-    sortEntries(entries),
-    sortEntries([...initialExpected, ...expected]),
-  )
+  assertSameEntries(entries, [...initialExpected, ...expected])
   await indexer.close()
 })
 
@@ -247,17 +244,14 @@ test('index sparse hypercores', async () => {
   })
   await indexer.idle()
 
-  assert.deepEqual(sortEntries(entries), sortEntries(expected))
+  assertSameEntries(entries, expected)
 
   for (const core of remoteCores) {
     await core.download({ start: 50, end: 60 }).downloaded()
   }
   await indexer.idle()
 
-  assert.deepEqual(
-    sortEntries(entries),
-    sortEntries([...expected, ...expected2]),
-  )
+  assertSameEntries(entries, [...expected, ...expected2])
   await indexer.close()
 })
 
@@ -282,7 +276,7 @@ test('Appends from a replicated core are indexed', async () => {
     storage: createTempDir(),
   })
   await indexer.idle()
-  assert.deepEqual(sortEntries(entries), sortEntries(expected1))
+  assertSameEntries(entries, expected1)
 
   const expected2 = await generateFixtures(localCores, 50)
   for (const [i, remote] of remoteCores.entries()) {
@@ -290,10 +284,7 @@ test('Appends from a replicated core are indexed', async () => {
   }
   await indexer.idle()
 
-  assert.deepEqual(
-    sortEntries(entries),
-    sortEntries([...expected1, ...expected2]),
-  )
+  assertSameEntries(entries, [...expected1, ...expected2])
   await indexer.close()
 })
 
@@ -311,7 +302,7 @@ test('Maintains index state (memory storage)', async () => {
     storage: createRAM,
   })
   await indexer1.idle()
-  assert.deepEqual(sortEntries(entries1), sortEntries(expected1))
+  assertSameEntries(entries1, expected1)
   await indexer1.close()
 
   const expected2 = await generateFixtures(cores, 1000)
@@ -324,7 +315,7 @@ test('Maintains index state (memory storage)', async () => {
     storage: createRAM,
   })
   await indexer2.idle()
-  assert.deepEqual(sortEntries(entries2), sortEntries(expected2))
+  assertSameEntries(entries2, expected2)
   await indexer2.close()
 })
 
@@ -343,7 +334,7 @@ test('Maintains index state (file storage)', async () => {
       storage: dir,
     })
     await indexer1.idle()
-    assert.deepEqual(sortEntries(entries1), sortEntries(expected1))
+    assertSameEntries(entries1, expected1)
     await indexer1.close()
 
     const expected2 = await generateFixtures(cores, 1000)
@@ -356,7 +347,7 @@ test('Maintains index state (file storage)', async () => {
       storage: dir,
     })
     await indexer2.idle()
-    assert.deepEqual(sortEntries(entries2), sortEntries(expected2))
+    assertSameEntries(entries2, expected2)
     await indexer2.close()
   })
 })
@@ -440,7 +431,7 @@ test('Entries are re-indexed if index storage reset', async () => {
     storage: createTempDir(),
   })
   await indexer1.idle()
-  assert.deepEqual(sortEntries(entries1), sortEntries(expected))
+  assertSameEntries(entries1, expected)
   await indexer1.close()
 
   /** @type {Entry[]} */
@@ -452,7 +443,7 @@ test('Entries are re-indexed if index storage reset', async () => {
     storage: createTempDir(),
   })
   await indexer2.idle()
-  assert.deepEqual(sortEntries(entries2), sortEntries(expected))
+  assertSameEntries(entries2, expected)
   await indexer2.close()
 })
 
@@ -480,7 +471,7 @@ test('Entries are re-indexed if index storage unlinked', async () => {
   })
   await indexer2.idle()
 
-  assert.deepEqual(sortEntries(entries), sortEntries(expected))
+  assertSameEntries(entries, expected)
 
   await indexer2.close()
 })
@@ -538,7 +529,7 @@ test('Entries are batched up to maxBatch when indexing is slower than reads', as
       batch: async (data) => {
         batchSizes.push(data.length)
         // Long enough for reads to refill the stream buffer
-        await delay(50)
+        await delay(Math.max(50, batchSize / 2))
       },
       maxBatch: batchSize,
       storage: createTempDir(),
@@ -549,8 +540,9 @@ test('Entries are batched up to maxBatch when indexing is slower than reads', as
       `No batch is larger than ${batchSize}`,
     )
     assert.ok(
-      batchSizes.includes(batchSize),
-      `Entries are batched up to ${batchSize}`,
+      batchSizes.filter((size) => size === batchSize).length >
+        batchSizes.length / 2,
+      `Most batches are ${batchSize}`,
     )
     await indexer.close()
   }
@@ -709,9 +701,9 @@ test('Closing before batch complete should resume on next start', async () => {
     storage: storageDir,
   })
   await indexer2.idle()
-  assert.deepEqual(
-    sortEntries(uniqueEntries(entries)),
-    sortEntries(expected),
+  assertSameEntries(
+    uniqueEntries(entries),
+    expected,
     'every entry is indexed at least once (delivery is at-least-once, so a batch in flight at close may be re-delivered)',
   )
   assert.ok(
@@ -853,7 +845,7 @@ test('Indexes all items already in a core - cores not ready', async () => {
   })
   assert.equal(indexer.state.current, 'indexing')
   await indexer.idle()
-  assert.deepEqual(sortEntries(entries), sortEntries(expected))
+  assertSameEntries(entries, expected)
   await indexer.close()
 })
 
@@ -961,6 +953,7 @@ test('Closing a core while indexing: indexer idles, resumes after reopen', async
   const core = trackCore(new Hypercore(coreDir))
   await core.ready()
   const expected = await generateFixtures([core], 1000)
+  const maxBatch = 10
 
   /** @type {Entry[]} */
   const entries1 = []
@@ -970,6 +963,7 @@ test('Closing a core while indexing: indexer idles, resumes after reopen', async
       // Slow batches so the core is closed while indexing is in progress
       await delay(10)
     },
+    maxBatch,
     storage: storageDir,
   })
   await once(indexer1, 'index-state')
@@ -980,6 +974,10 @@ test('Closing a core while indexing: indexer idles, resumes after reopen', async
   assert.ok(
     entries1.length < expected.length,
     'test setup: core closed before indexing completed',
+  )
+  assert.ok(
+    entries1.length > maxBatch,
+    'test setup: more than one batch before indexing stopped',
   )
   await indexer1.close()
 
@@ -995,13 +993,13 @@ test('Closing a core while indexing: indexer idles, resumes after reopen', async
   })
   await indexer2.idle()
   await indexer2.close()
-  assert.deepEqual(
-    sortEntries(uniqueEntries([...entries1, ...entries2])),
-    sortEntries(expected),
+  assertSameEntries(
+    uniqueEntries([...entries1, ...entries2]),
+    expected,
     'every entry is indexed at least once across both indexers',
   )
   assert.ok(
-    entries1.length + entries2.length - expected.length <= DEFAULT_MAX_BATCH,
+    entries1.length + entries2.length - expected.length <= maxBatch,
     'no more than the batch in flight at close is delivered again',
   )
 })
@@ -1074,6 +1072,37 @@ test('Index storage write failure (disk full) is emitted as an error', async () 
   assert.equal(errors.length, 1, "'error' is emitted only once")
 })
 
+test('Index state that failed to write is written by close()', async () => {
+  const cores = await createMultiple(1)
+  await generateFixtures(cores, 10)
+  const createRAM = ram.reusable()
+  let failNextWrite = true
+  const indexer1 = new MultiCoreIndexer(cores, {
+    batch: () => delay(1),
+    storage: (name) => {
+      const storage = createRAM(name)
+      const originalWrite = storage._write.bind(storage)
+      // @ts-expect-error - patching the internal write method to fail once
+      storage._write = (req) => {
+        if (!failNextWrite) return originalWrite(req)
+        failNextWrite = false
+        process.nextTick(() => req.callback(new Error('write failed')))
+      }
+      return storage
+    },
+  })
+  const [err] = await once(indexer1, 'error')
+  assert.equal(err.code, 'STORAGE_ERROR')
+  await indexer1.close()
+
+  const indexer2 = new MultiCoreIndexer(cores, {
+    batch: async () => assert.fail('nothing is indexed a second time'),
+    storage: createRAM,
+  })
+  await indexer2.idle()
+  await indexer2.close()
+})
+
 test('Core read failure is emitted as an indexer error', async () => {
   const cores = await createMultiple(1)
   await generateFixtures(cores, 10)
@@ -1082,8 +1111,8 @@ test('Core read failure is emitted as an indexer error', async () => {
   })
   const core = cores[0]
   const originalGet = core.get.bind(core)
-  // Simulate a storage-level read failure for a single block (see the
-  // equivalent core-index-stream unit test for why get() is patched)
+  // Patched because failures of the native RocksDB storage can't be injected:
+  // they reach the indexer as a rejected get() on a core that is not closing
   // @ts-expect-error - patching for the test
   core.get = (index, opts) =>
     index === 5 ? Promise.reject(readError) : originalGet(index, opts)
@@ -1109,24 +1138,26 @@ test('Entries in an unfinished batch when closing are re-delivered on restart', 
   const entries1 = []
   const batchStarted = pDefer()
   const batchGate = pDefer()
-  let firstBatch = true
+  let batchCount = 0
+  let heldCount = 0
   const indexer1 = new MultiCoreIndexer([core], {
     batch: async (data) => {
       entries1.push(...data)
-      if (firstBatch) {
-        firstBatch = false
+      if (++batchCount === 2) {
+        heldCount = data.length
         batchStarted.resolve()
-        // Hold the first batch in flight until close() has been called
+        // Hold the second batch in flight until close() has been called
         await batchGate.promise
       }
     },
+    maxBatch: 10,
     storage: storageDir,
   })
   await batchStarted.promise
   const closePromise = indexer1.close()
   batchGate.resolve()
   await closePromise
-  assert.ok(entries1.length > 0, 'test setup: a batch was in flight at close')
+  assert.ok(heldCount > 0, 'test setup: a batch was in flight at close')
   // RocksDB locks the storage directory, so close before re-opening
   await core.close()
 
@@ -1142,13 +1173,13 @@ test('Entries in an unfinished batch when closing are re-delivered on restart', 
   await indexer2.idle()
   await indexer2.close()
   const all = [...entries1, ...entries2]
-  assert.deepEqual(
-    sortEntries(uniqueEntries(all)),
-    sortEntries(expected),
+  assertSameEntries(
+    uniqueEntries(all),
+    expected,
     'every entry is delivered at least once across restarts',
   )
   assert.ok(
-    all.length - expected.length <= entries1.length,
+    all.length - expected.length <= heldCount,
     'only entries from the unfinished batch are delivered again',
   )
 })
@@ -1277,6 +1308,23 @@ test('unlink() rejects with STORAGE_ERROR when storage fails', async () => {
   })
 })
 
+test('unlink() rejects with STORAGE_ERROR when storage cannot be created', async () => {
+  const core = trackCore(new Hypercore(createTempDir()))
+  const storageError = new Error('createStorage failed')
+  const indexer = new MultiCoreIndexer([core], {
+    batch: async () => {},
+    storage: () => {
+      throw storageError
+    },
+  })
+  // Closed before the core opens, so storage is first created by unlink()
+  await indexer.close()
+  await assert.rejects(() => indexer.unlink(), {
+    code: 'STORAGE_ERROR',
+    cause: storageError,
+  })
+})
+
 test('Blocks downloaded while a batch is in flight are each indexed once', async () => {
   // Enough that reads stall on the held batch while downloads queue up
   const blockCount = 1000
@@ -1308,6 +1356,40 @@ test('Blocks downloaded while a batch is in flight are each indexed once', async
     [...seen.values()].every((count) => count === 1),
     'no block is indexed more than once',
   )
+  await indexer.close()
+})
+
+test('Blocks appended and downloaded while idle are each indexed once', async () => {
+  const a = await create()
+  const first = await generateFixtures([a], 50)
+  const b = await create(a.key)
+  replicate(a, b)
+  await b.update({ wait: true })
+  await b.download({ start: 0, end: 50 }).downloaded()
+
+  /** @type {Entry[]} */
+  const entries = []
+  const indexer = new MultiCoreIndexer([b], {
+    batch: async (data) => {
+      entries.push(...data)
+    },
+    storage: createTempDir(),
+  })
+  await indexer.idle()
+
+  // With a live download, each new block is both an append and a download
+  const range = b.download({ start: 50, end: -1 })
+  const allDownloaded = pDefer()
+  let downloads = 0
+  b.on('download', () => {
+    if (++downloads === 50) allDownloaded.resolve()
+  })
+  const second = await generateFixtures([a], 50)
+  await allDownloaded.promise
+  await indexer.idle()
+  range.destroy()
+
+  assertSameEntries(entries, [...first, ...second])
   await indexer.close()
 })
 
@@ -1386,6 +1468,6 @@ test('Indexes many small cores', async () => {
     storage: createTempDir(),
   })
   await indexer.idle()
-  assert.deepEqual(sortEntries(entries), sortEntries(expected))
+  assertSameEntries(entries, expected)
   await indexer.close()
 })
