@@ -33,6 +33,7 @@ export default class MultiCoreIndexer extends TypedEmitter {
   #state = 'indexing'
   #rateMeasurementStart = performance.now()
   #rate = 0
+  #rateWeight = 0
   #createStorage
   #reindex
   /** @type {IndexState | undefined} */
@@ -278,7 +279,7 @@ export default class MultiCoreIndexer extends TypedEmitter {
     this.#emitState()
     /* c8 ignore next - not sure this is necessary, but better safe than sorry */
     if (!entries.length) return
-    // Don't let the time taken to open cores drag down the moving average
+    // Leave out the time taken to open cores, and with it the first reads
     if (this.#rate === 0) this.#rateMeasurementStart = performance.now()
     try {
       await this.#batch(entries)
@@ -289,15 +290,16 @@ export default class MultiCoreIndexer extends TypedEmitter {
       this.#indexStream.setIndexed(key.toString('hex'), index)
     }
     const batchTime = performance.now() - this.#rateMeasurementStart
-    // Current rate entries per second
-    const rate = entries.length / (batchTime / 1000)
-    // Moving average rate - use current rate if this is the first measurement
-    this.#rate =
-      this.#rate > 0
-        ? this.#rate + (rate - this.#rate) / MOVING_AVG_FACTOR
-        : rate
-    // Set this at the end of batch rather than start so the timing also
-    // includes the reads from the index streams
+    if (batchTime > 0) {
+      const rate = entries.length / (batchTime / 1000)
+      // Weighted by entries, so that a few small batches (the first is usually
+      // small) don't outweigh the full ones that follow
+      this.#rateWeight =
+        this.#rateWeight * (1 - 1 / MOVING_AVG_FACTOR) + entries.length
+      this.#rate += ((rate - this.#rate) * entries.length) / this.#rateWeight
+    }
+    // Set this at the end of batch rather than start so the timing of the next
+    // batch also includes the reads from the index streams
     this.#rateMeasurementStart = performance.now()
     this.#emitState()
     // Without this, state is only persisted by close(), so a process that is

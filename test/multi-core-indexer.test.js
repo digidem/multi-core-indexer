@@ -605,22 +605,97 @@ test('sync state / progress', async (t) => {
 
 test('One slow batch only moves entriesPerSecond by a fifth of the difference', async (t) => {
   const clock = mockClock(t)
-  let batchDuration = 1
+  let msPerEntry = 1
   const core = await create()
   const indexer = new MultiCoreIndexer([core], {
-    batch: async (data) => {
-      clock.advance(data.length * batchDuration)
-    },
+    batch: async (data) => clock.advance(data.length * msPerEntry),
+    storage: createTempDir(),
+  })
+  for (let i = 0; i < 50; i++) {
+    await core.append('a')
+    await indexer.idle()
+  }
+  assert.equal(Math.round(indexer.state.entriesPerSecond), 1000)
+
+  msPerEntry = 10 // 100 entries per second
+  await core.append('b')
+  await indexer.idle()
+  assert.equal(Math.round(indexer.state.entriesPerSecond), 820)
+
+  await indexer.close()
+})
+
+test('entriesPerSecond adapts quickly when small batches are followed by large ones', async (t) => {
+  const clock = mockClock(t)
+  let msPerEntry = 10
+  const core = await create()
+  const indexer = new MultiCoreIndexer([core], {
+    batch: async (data) => clock.advance(data.length * msPerEntry),
+    storage: createTempDir(),
+  })
+  for (let i = 0; i < 20; i++) {
+    await core.append('a')
+    await indexer.idle()
+  }
+  assert.equal(Math.round(indexer.state.entriesPerSecond), 100)
+
+  msPerEntry = 1 // 1000 entries per second
+  await core.append(generateFixture(0, 100))
+  await indexer.idle()
+  assert.ok(indexer.state.entriesPerSecond > 900)
+
+  await indexer.close()
+})
+
+test('entriesPerSecond includes time spent reading but not time spent idle', async (t) => {
+  const clock = mockClock(t)
+  const core = await create()
+  const indexer = new MultiCoreIndexer([core], {
+    batch: async (data) => clock.advance(data.length),
     storage: createTempDir(),
   })
   await core.append('a')
   await indexer.idle()
-  assert.equal(Math.round(indexer.state.entriesPerSecond), 1000)
-
-  batchDuration = 10 // 100 entries per second
+  clock.advance(5000)
   await core.append('b')
   await indexer.idle()
-  assert.equal(Math.round(indexer.state.entriesPerSecond), 820)
+  assert.equal(Math.round(indexer.state.entriesPerSecond), 1000)
+
+  const originalGet = core.get.bind(core)
+  // @ts-expect-error - patching for the test
+  core.get = (index, opts) => {
+    clock.advance(9)
+    return originalGet(index, opts)
+  }
+  await core.append('c')
+  await indexer.idle()
+  // 100 entries per second, weighted 1 against 0.8 + 0.64 for the first two
+  assert.equal(Math.round(indexer.state.entriesPerSecond), 631)
+
+  await indexer.close()
+})
+
+test('A batch that takes no measurable time does not change entriesPerSecond', async (t) => {
+  const clock = mockClock(t)
+  let msPerEntry = 0
+  const core = await create()
+  const indexer = new MultiCoreIndexer([core], {
+    batch: async (data) => clock.advance(data.length * msPerEntry),
+    storage: createTempDir(),
+  })
+  await core.append('a')
+  await indexer.idle()
+  assert.equal(indexer.state.entriesPerSecond, 0)
+
+  msPerEntry = 1
+  await core.append('b')
+  await indexer.idle()
+  assert.equal(Math.round(indexer.state.entriesPerSecond), 1000)
+
+  msPerEntry = 0
+  await core.append('c')
+  await indexer.idle()
+  assert.equal(Math.round(indexer.state.entriesPerSecond), 1000)
 
   await indexer.close()
 })
