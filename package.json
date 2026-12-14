@@ -8,7 +8,7 @@
       "types": "./types/index.d.ts",
       "default": "./index.js"
     },
-    "./error.js": {
+    "./errors.js": {
       "types": "./types/lib/errors.d.ts",
       "default": "./lib/errors.js"
     },

@@ -10,7 +10,7 @@ import ram from 'random-access-memory'
 import Hypercore from 'hypercore'
 import RandomAccessFile from 'random-access-file'
 import MultiCoreIndexer from '../index.js'
-import { BatchError, IndexerClosed } from 'multi-core-indexer/error.js'
+import { BatchError, IndexerClosed } from 'multi-core-indexer/errors.js'
 import {
   create,
   createTempDir,
@@ -901,7 +901,7 @@ test('Batch callback rejection emits error and indexer still closes', async () =
   assert.equal(err.cause, batchError, 'the batch error is the cause')
   assert.ok(
     err instanceof BatchError,
-    "instanceof works with the 'multi-core-indexer/error.js' export",
+    "instanceof works with the 'multi-core-indexer/errors.js' export",
   )
   assert.throws(
     () => indexer.addCore(cores[0]),
