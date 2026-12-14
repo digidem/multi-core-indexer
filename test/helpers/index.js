@@ -1,9 +1,11 @@
 // @ts-check
 
+import assert from 'node:assert/strict'
 import Hypercore from 'hypercore'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 const BLOCK_LENGTH = Buffer.from('block000000').byteLength
 
@@ -183,9 +185,22 @@ function sort(a, b) {
   return aKey < bKey ? -1 : aKey > bKey ? 1 : 0
 }
 
-/** @param {Entry[]} e */
-export function sortEntries(e) {
-  return e.sort(sort)
+/**
+ * Assert that two lists have the same entries, in any order. Reports only the
+ * first difference: assert.deepEqual() uses gigabytes of memory to diff
+ * thousands of entries.
+ *
+ * @param {Entry[]} actual
+ * @param {Entry[]} expected
+ * @param {string} [message]
+ */
+export function assertSameEntries(actual, expected, message = 'same entries') {
+  assert.equal(actual.length, expected.length, `${message}: number of entries`)
+  const sortedExpected = expected.toSorted(sort)
+  for (const [i, entry] of actual.toSorted(sort).entries()) {
+    if (isDeepStrictEqual(entry, sortedExpected[i])) continue
+    assert.deepEqual(entry, sortedExpected[i], message)
+  }
 }
 
 /**
