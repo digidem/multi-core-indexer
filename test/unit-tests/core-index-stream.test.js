@@ -315,3 +315,43 @@ test('Cleared blocks are skipped without stalling the stream', async (t) => {
   )
   assert.equal(stream.remaining, 0)
 })
+
+test('Core closed while reads are pending: blocks are skipped without error', async (t) => {
+  const a = await create()
+  await a.append(generateFixture(0, 10))
+  /** @type {Promise<void> | undefined} */
+  let closePromise
+  const originalGet = a.get.bind(a)
+  // core.close() sets `closing` synchronously, so the read below rejects the
+  // same way as an in-flight read of a core that is closed while indexing
+  // @ts-ignore - patching for the test
+  a.get = (index, opts) => {
+    closePromise ??= a.close()
+    return originalGet(index, opts)
+  }
+  const stream = new CoreIndexStream(a, () => new ram(), false)
+  t.after(() => stream.destroy())
+  /** @type {Error[]} */
+  const errors = []
+  stream.on('error', (err) => errors.push(err))
+  stream.on('data', () => assert.fail('no entries should be pushed'))
+  await once(stream, 'drained')
+  assert.equal(errors.length, 0, 'read rejections from the close are skipped')
+  assert.equal(stream.remaining, 0)
+  await closePromise
+})
+
+test('A core read failure not caused by closing destroys the stream', async (t) => {
+  const a = await create()
+  await a.append(generateFixture(0, 10))
+  const readError = new Error('EIO: i/o error, read')
+  const originalGet = a.get.bind(a)
+  // @ts-ignore - patching for the test
+  a.get = (index, opts) =>
+    index === 3 ? Promise.reject(readError) : originalGet(index, opts)
+  const stream = new CoreIndexStream(a, () => new ram(), false)
+  t.after(() => stream.destroy())
+  stream.resume()
+  const [err] = await once(stream, 'error')
+  assert.equal(err, readError, 'the stream is destroyed with the read error')
+})
