@@ -215,6 +215,27 @@ test('Indexes cores added with addCore method', async () => {
   await indexer.close()
 })
 
+test('A core that is added twice is indexed once', async () => {
+  const cores = await createMultiple(2)
+  const expected = await generateFixtures(cores, 10)
+  /** @type {Entry[]} */
+  const entries = []
+  const indexer = new MultiCoreIndexer([cores[0], cores[1], cores[0]], {
+    batch: async (data) => {
+      entries.push(...data)
+    },
+    storage: createTempDir(),
+  })
+  indexer.addCore(cores[1])
+  await indexer.idle()
+  assertSameEntries(entries, expected)
+  assert.equal(indexer.state.remaining, 0)
+  expected.push(...(await generateFixtures(cores, 10)))
+  await indexer.idle()
+  assertSameEntries(entries, expected, 'later appends are indexed once too')
+  await indexer.close()
+})
+
 test('index sparse hypercores', async () => {
   const coreCount = 5
   const localCores = await createMultiple(coreCount)
