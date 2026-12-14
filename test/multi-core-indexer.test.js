@@ -569,29 +569,24 @@ test('Entries are batched up to maxBatch when indexing is slower than reads', as
   }
 })
 
-test('sync state / progress', async () => {
-  // The rate is a moving average, and with cores on real disk storage a
-  // single slow disk read/write can briefly push it 20-25% off the true
-  // rate, so allow a wider variation than the typical <5%
-  const expectedVariation = 0.35
+test('sync state / progress', async (t) => {
+  const clock = mockClock(t)
   const numberOfCores = 5
   const entriesPerCore = 300
   const cores = await createMultiple(numberOfCores)
   await generateFixtures(cores, entriesPerCore)
   /** @type {import('../').IndexState[]} */
   const stateEvents = []
-  const start = Date.now()
   const indexer = new MultiCoreIndexer(cores, {
     batch: async (data) => {
-      // Simulate a batch function whose duration changes linearly with batch size
-      await new Promise((res) => setTimeout(res, data.length))
+      clock.advance(data.length)
     },
     storage: createTempDir(),
   })
+  // Time before the first batch (opening cores) must not affect the rate
+  clock.advance(5000)
   indexer.on('index-state', (state) => stateEvents.push(state))
   await indexer.idle()
-  const actualRate =
-    (numberOfCores * entriesPerCore * 1000) / (Date.now() - start)
   assert.ok(stateEvents.length > 10, 'At least 10 index-state events')
   assert.deepEqual(stateEvents[0], {
     entriesPerSecond: 0,
@@ -601,28 +596,125 @@ test('sync state / progress', async () => {
   // Ends with idle and 0 remaining
   assert.equal(stateEvents[stateEvents.length - 1].current, 'idle')
   assert.equal(stateEvents[stateEvents.length - 1].remaining, 0)
-  // Ignore first two events, as they are not representative of the actual rate
-  const deviations = stateEvents.slice(2).map((state) => {
-    return Math.abs(state.entriesPerSecond - actualRate) / actualRate
+  for (const { entriesPerSecond } of stateEvents.slice(1)) {
+    assert.equal(Math.round(entriesPerSecond), 1000)
+  }
+
+  await indexer.close()
+})
+
+test('Once settled, one slow batch only moves entriesPerSecond by a fifth of the difference', async (t) => {
+  const clock = mockClock(t)
+  let msPerEntry = 1
+  const core = await create()
+  const indexer = new MultiCoreIndexer([core], {
+    batch: async (data) => clock.advance(data.length * msPerEntry),
+    storage: createTempDir(),
   })
-  assert.ok(
-    deviations.every((deviation) => deviation <= expectedVariation),
-    `state.entriesPerSecond is within ${
-      expectedVariation * 100
-    }% of actual rate`,
-  )
-  // The wide bound above is for one-off disk stalls; the typical deviation
-  // must be much smaller, so that a systematic error in the rate estimate
-  // cannot hide inside the wide bound
-  const medianDeviation = deviations.sort((a, b) => a - b)[
-    Math.floor(deviations.length / 2)
-  ]
-  assert.ok(
-    medianDeviation <= 0.15,
-    `median deviation of state.entriesPerSecond is within 15% of actual rate (got ${Math.round(
-      medianDeviation * 100,
-    )}%)`,
-  )
+  for (let i = 0; i < 50; i++) {
+    await core.append('a')
+    await indexer.idle()
+  }
+  assert.equal(Math.round(indexer.state.entriesPerSecond), 1000)
+
+  msPerEntry = 10 // 100 entries per second
+  await core.append('b')
+  await indexer.idle()
+  assert.equal(Math.round(indexer.state.entriesPerSecond), 820)
+
+  await indexer.close()
+})
+
+test('entriesPerSecond adapts quickly when small batches are followed by large ones', async (t) => {
+  const clock = mockClock(t)
+  let msPerEntry = 10
+  const core = await create()
+  const indexer = new MultiCoreIndexer([core], {
+    batch: async (data) => clock.advance(data.length * msPerEntry),
+    storage: createTempDir(),
+  })
+  for (let i = 0; i < 20; i++) {
+    await core.append('a')
+    await indexer.idle()
+  }
+  assert.equal(Math.round(indexer.state.entriesPerSecond), 100)
+
+  msPerEntry = 1 // 1000 entries per second
+  await core.append(generateFixture(0, 100))
+  await indexer.idle()
+  assert.ok(indexer.state.entriesPerSecond > 900)
+
+  await indexer.close()
+})
+
+test('entriesPerSecond includes time spent reading but not time spent idle', async (t) => {
+  const clock = mockClock(t)
+  const core = await create()
+  const indexer = new MultiCoreIndexer([core], {
+    batch: async (data) => clock.advance(data.length),
+    storage: createTempDir(),
+  })
+  await core.append('a')
+  await indexer.idle()
+  clock.advance(5000)
+  await core.append('b')
+  await indexer.idle()
+  assert.equal(Math.round(indexer.state.entriesPerSecond), 1000)
+
+  const originalGet = core.get.bind(core)
+  // @ts-expect-error - patching for the test
+  core.get = (index, opts) => {
+    clock.advance(9)
+    return originalGet(index, opts)
+  }
+  await core.append('c')
+  await indexer.idle()
+  // 100 entries per second, weighted 1 against 0.8 + 0.64 for the first two
+  assert.equal(Math.round(indexer.state.entriesPerSecond), 631)
+
+  await indexer.close()
+})
+
+test('A batch that takes no measurable time does not change entriesPerSecond', async (t) => {
+  const clock = mockClock(t)
+  let msPerEntry = 0
+  const core = await create()
+  const indexer = new MultiCoreIndexer([core], {
+    batch: async (data) => clock.advance(data.length * msPerEntry),
+    storage: createTempDir(),
+  })
+  await core.append('a')
+  await indexer.idle()
+  assert.equal(indexer.state.entriesPerSecond, 0)
+
+  msPerEntry = 1
+  await core.append('b')
+  await indexer.idle()
+  assert.equal(Math.round(indexer.state.entriesPerSecond), 1000)
+
+  msPerEntry = 0
+  await core.append('c')
+  await indexer.idle()
+  assert.equal(Math.round(indexer.state.entriesPerSecond), 1000)
+
+  await indexer.close()
+})
+
+test('entriesPerSecond is finite when batches take less than a millisecond', async () => {
+  const core = await create()
+  /** @type {number[]} */
+  const rates = []
+  const indexer = new MultiCoreIndexer([core], {
+    batch: async () => {},
+    storage: createTempDir(),
+  })
+  indexer.on('index-state', (state) => rates.push(state.entriesPerSecond))
+  for (let i = 0; i < 50; i++) {
+    await core.append('a')
+    await indexer.idle()
+  }
+  assert.ok(rates.length >= 50)
+  assert.ok(rates.every(Number.isFinite), `all rates are finite: ${rates}`)
 
   await indexer.close()
 })
@@ -1495,3 +1587,20 @@ test('Indexes many small cores', async () => {
   assertSameEntries(entries, expected)
   await indexer.close()
 })
+
+/**
+ * Replace `performance.now()` with a clock that only moves when advanced, so
+ * that measured rates do not depend on how fast the test machine is.
+ *
+ * @param {import('node:test').TestContext} t
+ */
+function mockClock(t) {
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  return {
+    /** @param {number} ms */
+    advance(ms) {
+      now += ms
+    },
+  }
+}
