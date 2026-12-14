@@ -603,7 +603,7 @@ test('sync state / progress', async (t) => {
   await indexer.close()
 })
 
-test('One slow batch only moves entriesPerSecond by a fifth of the difference', async (t) => {
+test('Once settled, one slow batch only moves entriesPerSecond by a fifth of the difference', async (t) => {
   const clock = mockClock(t)
   let msPerEntry = 1
   const core = await create()

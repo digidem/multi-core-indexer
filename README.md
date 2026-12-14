@@ -185,7 +185,9 @@ moving average with a decay factor of 5, weighted by the number of entries in
 each batch. It is `0` until the first batch has been indexed, which means the
 rate is not known yet. `remaining` is the number of entries remaining to index.
 To estimate time remaining in seconds, use `remaining / entriesPerSecond` once
-`entriesPerSecond` is greater than `0`.
+`entriesPerSecond` is greater than `0`. The average is chosen to recover quickly
+from pauses, so the estimate can be too short when the time per entry varies a
+lot between batches.
 
 ### indexer.on('indexing', handler)
 

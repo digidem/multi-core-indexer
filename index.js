@@ -279,7 +279,8 @@ export default class MultiCoreIndexer extends TypedEmitter {
     this.#emitState()
     /* c8 ignore next - not sure this is necessary, but better safe than sorry */
     if (!entries.length) return
-    // Leave out the time taken to open cores, and with it the first reads
+    // Until there is a rate, leave out the time taken to open cores, and with
+    // it the first reads
     if (this.#rate === 0) this.#rateMeasurementStart = performance.now()
     try {
       await this.#batch(entries)
