@@ -120,8 +120,8 @@ test('Indexes items appended after initial index', async () => {
   await once(stream, 'drained')
   assert.deepEqual(entries, [], 'no entries before append')
   const expected = blocksToExpected(blocks, a.key)
-  await a.append(blocks)
-  await once(stream, 'drained')
+  // With in-memory storage, indexing can finish before append() resolves
+  await Promise.all([once(stream, 'drained'), a.append(blocks)])
   assert.deepEqual(entries, expected)
 })
 
@@ -173,8 +173,16 @@ test("'indexing' and 'drained' events are paired", async () => {
   })
   stream.resume()
 
-  const range = b.download({ start: 0, end: a.length })
-  await Promise.all([range.downloaded(), throttledDrain(stream)])
+  // Download in separate waves, draining in between, so that the stream goes
+  // through multiple indexing -> drained cycles
+  for (const [start, end] of [
+    [0, 30],
+    [30, 60],
+    [60, 100],
+  ]) {
+    const range = b.download({ start, end })
+    await Promise.all([range.downloaded(), throttledDrain(stream)])
+  }
 
   assert.equal(indexingEvents, idleEvents)
   // This is just to check that we're actually testing something
@@ -248,3 +256,62 @@ function blocksToExpected(blocks, key) {
     index: i,
   }))
 }
+
+test('Downloads queued while the consumer is stalled are all indexed (more than one read batch)', async (t) => {
+  const blockCount = 200 // > READ_BATCH_SIZE (32) so batching in the download path is exercised
+  const a = await create()
+  const blocks = generateFixture(0, blockCount)
+  await a.append(blocks)
+  const b = await create(a.key)
+
+  replicate(a, b)
+
+  const stream = new CoreIndexStream(b, () => new ram(), false)
+  t.after(() => stream.destroy())
+  /** @type {Map<number, number>} */
+  const seen = new Map()
+  stream.on('data', (entry) => {
+    seen.set(entry.index, (seen.get(entry.index) || 0) + 1)
+    stream.setIndexed(entry.index)
+  })
+  // Nothing is downloaded yet, so the stream starts drained
+  await throttledDrain(stream)
+  stream.pause()
+
+  // Queue up download events for every block while the consumer is stalled
+  await b.download({ start: 0, end: blockCount }).downloaded()
+
+  stream.resume()
+  await throttledDrain(stream)
+
+  assert.equal(seen.size, blockCount, 'every downloaded block is indexed')
+  assert.ok(
+    [...seen.values()].every((count) => count === 1),
+    'no block is indexed more than once'
+  )
+})
+
+test('Cleared blocks are skipped without stalling the stream', async (t) => {
+  const blockCount = 200 // > READ_BATCH_SIZE (32) so whole batches can be all-null
+  const a = await create()
+  const blocks = generateFixture(0, blockCount)
+  await a.append(blocks)
+  await a.clear(0, 100)
+
+  const stream = new CoreIndexStream(a, () => new ram(), false)
+  t.after(() => stream.destroy())
+  /** @type {number[]} */
+  const indexes = []
+  stream.on('data', (entry) => {
+    indexes.push(entry.index)
+    stream.setIndexed(entry.index)
+  })
+  await throttledDrain(stream)
+
+  assert.deepEqual(
+    indexes,
+    blocks.map((_, i) => i).filter((i) => i >= 100),
+    'only blocks that still exist are indexed, in order'
+  )
+  assert.equal(stream.remaining, 0)
+})
