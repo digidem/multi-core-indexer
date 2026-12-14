@@ -31,7 +31,7 @@ export default class MultiCoreIndexer extends TypedEmitter {
   #batch
   /** @type {import('./lib/types.js').IndexStateCurrent} */
   #state = 'indexing'
-  #rateMeasurementStart = Date.now()
+  #rateMeasurementStart = performance.now()
   #rate = 0
   #createStorage
   #reindex
@@ -278,6 +278,8 @@ export default class MultiCoreIndexer extends TypedEmitter {
     this.#emitState()
     /* c8 ignore next - not sure this is necessary, but better safe than sorry */
     if (!entries.length) return
+    // Don't let the time taken to open cores drag down the moving average
+    if (this.#rate === 0) this.#rateMeasurementStart = performance.now()
     try {
       await this.#batch(entries)
     } catch (err) {
@@ -286,15 +288,17 @@ export default class MultiCoreIndexer extends TypedEmitter {
     for (const { key, index } of entries) {
       this.#indexStream.setIndexed(key.toString('hex'), index)
     }
-    const batchTime = Date.now() - this.#rateMeasurementStart
+    const batchTime = performance.now() - this.#rateMeasurementStart
     // Current rate entries per second
     const rate = entries.length / (batchTime / 1000)
     // Moving average rate - use current rate if this is the first measurement
     this.#rate =
-      rate + (this.#rate > 0 ? (this.#rate - rate) / MOVING_AVG_FACTOR : 0)
+      this.#rate > 0
+        ? this.#rate + (rate - this.#rate) / MOVING_AVG_FACTOR
+        : rate
     // Set this at the end of batch rather than start so the timing also
     // includes the reads from the index streams
-    this.#rateMeasurementStart = Date.now()
+    this.#rateMeasurementStart = performance.now()
     this.#emitState()
     // Without this, state is only persisted by close(), so a process that is
     // killed (the norm for a mobile app) would re-index on its next start.
@@ -342,7 +346,7 @@ export default class MultiCoreIndexer extends TypedEmitter {
           this.#pendingIdle = undefined
         }
         if (this.#state === 'indexing' && prevState === 'idle') {
-          this.#rateMeasurementStart = Date.now()
+          this.#rateMeasurementStart = performance.now()
         }
         break
       }
