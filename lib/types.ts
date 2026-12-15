@@ -42,3 +42,29 @@ export type JSONValue =
   | boolean
   | { [x: string]: JSONValue }
   | Array<JSONValue>
+
+/** One page of a core's index state: 32,768 bits in 4096 bytes. */
+export interface IndexStatePage {
+  /** Page number: the page covers blocks `page * 32768` to `page * 32768 + 32767` */
+  page: number
+  /** Bit `n` set when block `page * 32768 + n` has been indexed */
+  bits: Buffer
+}
+
+/** A page of index state for one core, as passed to `batch()` */
+export interface IndexStateRow extends IndexStatePage {
+  discoveryKey: Buffer
+}
+
+/**
+ * Where index state is read from. Writing it is up to `batch()`, which
+ * receives the rows to write with each batch.
+ */
+export interface IndexStateStore {
+  /** Every page saved for this core, in any order. None if never indexed. */
+  read(
+    discoveryKey: Buffer,
+  ): Iterable<IndexStatePage> | Promise<Iterable<IndexStatePage>>
+  /** Remove every page saved for this core. */
+  delete(discoveryKey: Buffer): void | Promise<void>
+}

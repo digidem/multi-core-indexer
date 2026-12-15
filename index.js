@@ -1,7 +1,6 @@
 // @ts-check
 import { Writable } from 'streamx'
 import { TypedEmitter } from 'tiny-typed-emitter'
-import raf from 'random-access-file'
 import { CoreIndexStream } from './lib/core-index-stream.js'
 import { MultiCoreIndexStream } from './lib/multi-core-index-stream.js'
 import { pDefer, ExhaustivenessError } from './lib/utils.js'
@@ -12,7 +11,9 @@ const DEFAULT_BATCH_SIZE = 100
 // moving average. A factor > 1 will put more weight on previous values.
 const MOVING_AVG_FACTOR = 5
 
-/** @typedef {string | ((name: string) => import('random-access-storage'))} StorageParam */
+/** @typedef {import('./lib/types.js').IndexStateStore} IndexStateStore */
+/** @typedef {import('./lib/types.js').IndexStateRow} IndexStateRow */
+/** @typedef {import('./lib/types.js').IndexStatePage} IndexStatePage */
 /** @typedef {import('./lib/types.js').ValueEncoding} ValueEncoding */
 /** @typedef {import('./lib/types.js').IndexState} IndexState */
 /** @typedef {import('./lib/types.js').IndexEvents} IndexEvents */
@@ -34,7 +35,7 @@ export default class MultiCoreIndexer extends TypedEmitter {
   #rateMeasurementStart = performance.now()
   #rate = 0
   #rateWeight = 0
-  #createStorage
+  #stateStore
   #reindex
   /** @type {IndexState | undefined} */
   #prevEmittedState
@@ -53,23 +54,26 @@ export default class MultiCoreIndexer extends TypedEmitter {
    *
    * @param {import('hypercore')<T, any>[]} cores
    * @param {object} opts
-   * @param {(entries: Entry<T>[]) => Promise<void>} opts.batch Called with
-   * entries to be indexed. Delivery is at-least-once: entries that were in an
-   * unfinished batch during an unclean close or error are delivered again on
-   * the next start, so this function must be idempotent.
-   * @param {StorageParam} opts.storage
+   * @param {(entries: Entry<T>[], indexState: IndexStateRow[]) => Promise<void>} opts.batch
+   * Called with entries to be indexed, and the index state rows that record
+   * them as indexed. Write the rows, replacing any row with the same
+   * discoveryKey and page, in the same transaction as the entries: then each
+   * entry is delivered exactly once. Rows written in a separate transaction,
+   * or not before this resolves, make delivery at-least-once at best.
+   * @param {IndexStateStore} opts.stateStore Reads the rows that `batch`
+   * wrote, and deletes them for `reindex` and `unlink()`
    * @param {boolean} [opts.reindex]
    * @param {number} [opts.maxBatch=100]
    */
   constructor(
     cores,
-    { batch, maxBatch = DEFAULT_BATCH_SIZE, storage, reindex = false },
+    { batch, maxBatch = DEFAULT_BATCH_SIZE, stateStore, reindex = false },
   ) {
     super()
-    this.#createStorage = MultiCoreIndexer.defaultStorage(storage)
+    this.#stateStore = stateStore
     this.#reindex = reindex
     const coreIndexStreams = cores.map((core) => {
-      return new CoreIndexStream(core, this.#createStorage, reindex)
+      return new CoreIndexStream(core, stateStore, reindex)
     })
     this.#indexStream = new MultiCoreIndexStream(coreIndexStreams, {
       highWaterMark: maxBatch,
@@ -132,7 +136,7 @@ export default class MultiCoreIndexer extends TypedEmitter {
     this.#assertUsable('add core')
     const coreIndexStream = new CoreIndexStream(
       core,
-      this.#createStorage,
+      this.#stateStore,
       this.#reindex,
     )
     this.#indexStream.addStream(coreIndexStream)
@@ -155,8 +159,8 @@ export default class MultiCoreIndexer extends TypedEmitter {
   }
 
   /**
-   * Stop the indexer and flush index state to storage. This will not close the
-   * underlying storage - it is up to the consumer to do that.
+   * Stop the indexer. A batch in flight is allowed to finish first. This does
+   * not close the state store - it is up to the consumer to do that.
    *
    * No-op if called more than once: returns the same promise as the first call.
    *
@@ -172,8 +176,8 @@ export default class MultiCoreIndexer extends TypedEmitter {
     this.#indexStream.off('indexing', this.#emitStateBound)
     this.#indexStream.off('drained', this.#emitStateBound)
     this.#writeStream.destroy()
-    // A batch in flight finishes first: destroying the index stream closes
-    // the storage that batch's index state is about to be written to
+    // A batch in flight finishes first, so that it is marked as indexed and
+    // its state rows are not left half-handled by the consumer
     await this.#writeStreamClosed
     this.#indexStream.destroy()
     await this.#streamsClosed
@@ -211,7 +215,7 @@ export default class MultiCoreIndexer extends TypedEmitter {
   }
 
   /**
-   * Unlink all index files.
+   * Delete the index state of every core from the state store.
    *
    * This should only be called after `close()` has resolved, and rejects if not.
    */
@@ -282,8 +286,9 @@ export default class MultiCoreIndexer extends TypedEmitter {
     // Until there is a rate, leave out the time taken to open cores, and with
     // it the first reads
     if (this.#rate === 0) this.#rateMeasurementStart = performance.now()
+    const indexState = this.#indexStream.stageIndexed(entries)
     try {
-      await this.#batch(entries)
+      await this.#batch(entries, indexState)
     } catch (err) {
       throw new BatchError({ cause: err })
     }
@@ -302,12 +307,9 @@ export default class MultiCoreIndexer extends TypedEmitter {
     // Set this at the end of batch rather than start so the timing of the next
     // batch also includes the reads from the index streams
     this.#rateMeasurementStart = performance.now()
+    // Consumers rely on 'idle' firing in the same tick as the batch function
+    // resolving. There is nothing to write here: batch() wrote the state.
     this.#emitState()
-    // Without this, state is only persisted by close(), so a process that is
-    // killed (the norm for a mobile app) would re-index on its next start.
-    // Awaited after emitting state: consumers rely on 'idle' firing in the
-    // same tick as the batch function resolving.
-    await this.#indexStream.flush()
   }
 
   #emitState() {
@@ -365,19 +367,6 @@ export default class MultiCoreIndexer extends TypedEmitter {
       current: this.#state,
       remaining,
       entriesPerSecond: this.#rate,
-    }
-  }
-
-  /**
-   *
-   * @param {StorageParam} storage
-   * @returns {(name: string) => import('random-access-storage')}
-   */
-  static defaultStorage(storage) {
-    if (typeof storage !== 'string') return storage
-    const directory = storage
-    return function createFile(name) {
-      return new raf(name, { directory })
     }
   }
 }

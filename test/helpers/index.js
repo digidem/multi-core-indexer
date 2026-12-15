@@ -204,23 +204,6 @@ export function assertSameEntries(actual, expected, message = 'same entries') {
 }
 
 /**
- * Dedupe entries by core key + index. Delivery is at-least-once, so
- * assertions on entries delivered across an unclean close should compare
- * unique entries, allowing duplicates.
- *
- * @param {Entry[]} entries
- * @returns {Entry[]}
- */
-export function uniqueEntries(entries) {
-  /** @type {Map<string, Entry>} */
-  const byId = new Map()
-  for (const entry of entries) {
-    byId.set(entry.key.toString('hex') + ':' + entry.index, entry)
-  }
-  return [...byId.values()]
-}
-
-/**
  *
  * @param {Buffer[]} blocks
  * @param {Buffer} key
@@ -244,4 +227,41 @@ export async function createMultiple(n) {
     cores.push(await create())
   }
   return cores
+}
+
+/**
+ * @typedef {import('../../lib/types.js').IndexStateStore & {
+ *   write: (rows: import('../../lib/types.js').IndexStateRow[]) => void,
+ *   pages: Map<string, Map<number, Buffer>>,
+ * }} TestStateStore
+ */
+
+/**
+ * An in-memory index state store. A test's batch function calls `write()`
+ * with the rows it is given, standing in for a consumer that writes them in
+ * its database transaction.
+ *
+ * @returns {TestStateStore}
+ */
+export function createStateStore() {
+  /** @type {Map<string, Map<number, Buffer>>} */
+  const pages = new Map()
+  return {
+    pages,
+    read(discoveryKey) {
+      const core = pages.get(discoveryKey.toString('hex'))
+      return Array.from(core ?? [], ([page, bits]) => ({ page, bits }))
+    },
+    delete(discoveryKey) {
+      pages.delete(discoveryKey.toString('hex'))
+    },
+    write(rows) {
+      for (const { discoveryKey, page, bits } of rows) {
+        const id = discoveryKey.toString('hex')
+        let core = pages.get(id)
+        if (!core) pages.set(id, (core = new Map()))
+        core.set(page, Buffer.from(bits))
+      }
+    },
+  }
 }

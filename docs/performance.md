@@ -63,23 +63,26 @@ because every core reads independently. Throughput in blocks per second, over
 Against the best result in each row, 32 is never below 92%, where 64 falls to
 81% and 8 to 63%. Anything from 16 to 64 is reasonable.
 
-## Writing index state after each batch
+## Index state in the consumer's SQLite database
 
-Index state is written once per batch, for the cores in that batch. Before
-2.0 it was written at the end of each read from a core instead, which missed
-the final batches of every core until `close()`: a killed app re-indexed them.
+Since index state moved from one file per core to rows the consumer writes in
+its own transaction, the benchmark keeps it in a better-sqlite3 database (WAL,
+default `synchronous=FULL`), one transaction per batch. Measured in a Linux
+container (Node 22), against `main` with file state, alternating three runs:
 
-Number of 4KB state writes for a full index, before and after that change:
+| Project shape                | File state, first run | SQLite, first run | File state, restart | SQLite, restart |
+| ---------------------------- | --------------------- | ----------------- | ------------------- | --------------- |
+| 90 small cores + 10 large    | ~840ms                | ~815ms            | ~14ms               | ~6ms            |
+| 500 small + 5 of 20,000 each | ~1,930ms              | ~1,590ms          | ~45ms               | ~28ms           |
 
-| Project shape             | Before | After |
-| ------------------------- | ------ | ----- |
-| 90 small cores + 10 large | 1,313  | 1,910 |
-| 500 small cores           | 0      | 500   |
-| 3 large cores             | 1,758  | 1,781 |
+The state write is a few page upserts per batch, 10 to 40µs in a
+micro-benchmark, against about 3ms for a transaction of 100 small documents.
+Written in the same transaction as the documents it adds no commit, so on a
+phone it adds no fsync; this container's fsync is too cheap to show the
+difference, and it has not been measured on a phone.
 
-That is about one extra write per core, at most six between two batches, and
-roughly 2% off peak throughput with a no-op batch function. The writes have no
-fsync, and `idle` is emitted before they are awaited.
+Reading state when a core opens is one indexed `SELECT`: about 13µs, against
+about 75µs to stat and read a file.
 
 ## Checked and left alone
 
