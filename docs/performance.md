@@ -63,23 +63,29 @@ because every core reads independently. Throughput in blocks per second, over
 Against the best result in each row, 32 is never below 92%, where 64 falls to
 81% and 8 to 63%. Anything from 16 to 64 is reasonable.
 
-## Writing index state after each batch
+## Index state in SQLite
 
-Index state is written once per batch, for the cores in that batch. Before
-2.0 it was written at the end of each read from a core instead, which missed
-the final batches of every core until `close()`: a killed app re-indexed them.
+Since index state moved from one file per core to a state store, the
+benchmark keeps it in SQLite through `lib/sqlite.js` (better-sqlite3, WAL,
+default `synchronous=FULL`): one transaction per batch, separate from the
+batch function's. Measured in a Linux container (Node 22), against `main`
+with file state:
 
-Number of 4KB state writes for a full index, before and after that change:
+| Project shape                | File state, first run | SQLite, first run | File state, restart | SQLite, restart |
+| ---------------------------- | --------------------- | ----------------- | ------------------- | --------------- |
+| 90 small cores + 10 large    | ~840ms                | ~820–860ms        | ~14ms               | ~6ms            |
+| 500 small + 5 of 20,000 each | ~1,930ms              | ~1,700ms          | ~45ms               | ~30ms           |
 
-| Project shape             | Before | After |
-| ------------------------- | ------ | ----- |
-| 90 small cores + 10 large | 1,313  | 1,910 |
-| 500 small cores           | 0      | 500   |
-| 3 large cores             | 1,758  | 1,781 |
+The state commit itself, measured alone: 1 to 6 changed pages write 4 to 12KB
+of WAL and take 11 to 28µs. A 100-document batch transaction writes 100 to
+600KB. At `synchronous=FULL` the state commit adds one fsync per batch: 129µs
+on this container's disk, not measured on a phone. At `synchronous=NORMAL`,
+WAL commits do not fsync. Reading a core's state when it opens is one indexed
+`SELECT`: about 13µs, against about 75µs to stat and read a file.
 
-That is about one extra write per core, at most six between two batches, and
-roughly 2% off peak throughput with a no-op batch function. The writes have no
-fsync, and `idle` is emitted before they are awaited.
+Writing the state inside the batch function's transaction instead (exactly-once
+delivery) was prototyped and dropped: it needs the consumer to write rows the
+indexer cannot check it wrote, or a synchronous batch function.
 
 ## Checked and left alone
 

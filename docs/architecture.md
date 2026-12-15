@@ -1,6 +1,6 @@
 # Architecture
 
-How the indexer is put together, and what its state on disk looks like. Read
+How the indexer is put together, and what its index state looks like. Read
 this before changing anything in `lib/`.
 
 ## The pipeline
@@ -22,8 +22,9 @@ core from index 0 to its length, then stays open and wakes on the core's
 already on disk and never triggers a download. A block that is missing comes
 back as `null` and is skipped; it is picked up later through its `download`
 event. Blocks already delivered, or already in flight, are skipped by checking
-two bitfields: the persisted one, and an in-memory one for entries that have
-been pushed but not yet confirmed.
+two bitfields: the indexed one, loaded from the state store when the stream
+opens, and an in-memory one for entries that have been pushed but not yet
+confirmed.
 
 **`MultiCoreIndexStream`** (`lib/multi-core-index-stream.js`) merges the
 per-core streams. It keeps the set of sources that have something to read and
@@ -39,19 +40,23 @@ next batch does not start until this one has finished.
 1. `batch(entries)` is called and awaited.
 2. Each entry is marked as indexed in its core's bitfield, in memory.
 3. The new state is emitted (`index-state`, and `idle` if nothing remains).
-4. The bitfields touched by this batch are written to storage, and awaited.
+4. The bitfield pages changed by this batch are passed to `stateStore.write()`,
+   and awaited.
 
 The order of 2 to 4 is deliberate. Marking before `batch()` resolves would lose
 blocks if the process died mid-batch. Emitting before the write keeps `idle` in
 the same tick as `batch()` resolving, which `@comapeo/core` relies on. Awaiting
-the write before the next batch means a storage failure stops the pipeline
-rather than going unnoticed.
+the write before the next batch keeps page writes in order, and means a
+storage failure stops the pipeline rather than going unnoticed.
 
-`close()` lets a batch that is in flight finish these steps before it closes
-storage.
+`close()` lets a batch that is in flight finish these steps before it closes.
 
 Delivery is therefore at-least-once: entries in a batch that had not finished,
 or whose state write had not completed, are delivered again on the next start.
+With the SQLite store in WAL mode on the same connection as the consumer, the
+state write is a transaction that commits after the batch's own, and
+transactions become durable in order: state is never saved without the
+entries it records.
 
 ## State and events
 
@@ -72,22 +77,25 @@ that `code` says where they came from: `BATCH_ERROR`, `HYPERCORE_ERROR` or
 A core that is closed while being indexed is not an error. Its stream stops,
 and its unindexed blocks are picked up by a later indexer.
 
-## On-disk state
+## Index state
 
-One file per core, created through the `storage` option. This is a format that
+Kept in `opts.stateStore`, one row per page of one core. This is a format that
 installed apps depend on: changing it makes every device re-index.
 
-- **Name:** `<aa>/<bb>/<discovery key as 64 hex characters>`, where `aa` and
-  `bb` are the first two bytes of the same hex string.
-- **Contents:** a bitfield, one bit per block index, set when the block has
-  been delivered. It is stored as 32-bit words in the platform's byte order,
-  in pages of 1024 words: 4096 bytes covering 32,768 blocks. Page `n` is
-  written at byte offset `n * 4096`, and only pages that changed are written.
-- **Reading:** the whole file is read once when the stream opens. A missing
-  file, or one shorter than 4 bytes, means nothing has been indexed.
+- **Key:** the core's discovery key, and the page number.
+- **Page:** 32,768 bits, one per block index, set when the block has been
+  delivered. Page `n` covers blocks `n * 32768` to `n * 32768 + 32767`. It is
+  stored as 1024 32-bit words in the platform's byte order: 4096 bytes. Only
+  pages with a bit set exist.
+- **Writing:** after each batch, only the pages it changed, each in full.
+- **Reading:** every row for a core is read through `stateStore.read()` when
+  its stream opens. No rows means nothing has been indexed. A row shorter than
+  4096 bytes is read as if padded with zeros.
+- **SQLite:** `lib/sqlite.js` keeps the rows in a `WITHOUT ROWID` table keyed by
+  `(discoveryKey, page)`, `multi_core_indexer_state` by default.
 
-`reindex: true` unlinks the file before opening it. `unlink()` removes the
-files for every core in the indexer.
+`reindex: true` calls `stateStore.delete()` for a core before reading it.
+`unlink()` calls it for every core in the indexer.
 
 ## Things that are not supported
 

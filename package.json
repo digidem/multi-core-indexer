@@ -12,6 +12,10 @@
       "types": "./types/lib/errors.d.ts",
       "default": "./lib/errors.js"
     },
+    "./sqlite.js": {
+      "types": "./types/lib/sqlite.d.ts",
+      "default": "./lib/sqlite.js"
+    },
     "./package.json": "./package.json"
   },
   "engines": {
@@ -39,7 +43,6 @@
   "dependencies": {
     "big-sparse-array": "^1.0.3",
     "custom-error-creator": "^1.4.0",
-    "random-access-file": "^4.1.2",
     "streamx": "^2.28.1",
     "tiny-typed-emitter": "^2.1.0"
   },
@@ -47,8 +50,10 @@
     "@arethetypeswrong/cli": "^0.18.5",
     "@digidem/types": "^2.4.1",
     "@eslint/js": "^10.0.1",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^24.19.4",
     "@types/sodium-native": "^2.3.9",
+    "better-sqlite3": "^12.11.1",
     "c8": "^12.0.0",
     "eslint": "^10.16.0",
     "globals": "^17.15.0",
@@ -59,9 +64,7 @@
     "npm-run-all2": "^9.1.0",
     "prettier": "^3.10.2",
     "publint": "^0.3.25",
-    "random-access-memory": "^6.2.1",
     "sodium-native": "^5.2.2",
-    "tempy": "^3.2.0",
     "typescript": "~6.0",
     "typescript-eslint": "^8.75.0"
   },

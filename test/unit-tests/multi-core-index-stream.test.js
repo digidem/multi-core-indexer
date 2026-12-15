@@ -2,10 +2,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import ram from 'random-access-memory'
 import { CoreIndexStream } from '../../lib/core-index-stream.js'
 import { MultiCoreIndexStream } from '../../lib/multi-core-index-stream.js'
-import { create, closeCreatedCores, createMultiple } from '../helpers/index.js'
+import {
+  create,
+  closeCreatedCores,
+  createMultiple,
+  createStateStore,
+} from '../helpers/index.js'
 
 // Cores are backed by RocksDB storage: close them after each test so native
 // resources don't accumulate across tests
@@ -13,7 +17,7 @@ test.afterEach(() => closeCreatedCores())
 
 test('Source stream errors after destroy() are ignored', async () => {
   const core = await create()
-  const stream = new CoreIndexStream(core, () => new ram(), false)
+  const stream = new CoreIndexStream(core, createStateStore(), false)
   const multi = new MultiCoreIndexStream([stream])
   /** @type {Error[]} */
   const errors = []
@@ -27,7 +31,7 @@ test('Source stream errors after destroy() are ignored', async () => {
 
 test("'destroying' is emitted synchronously when a source starts dying", async () => {
   const core = await create()
-  const stream = new CoreIndexStream(core, () => new ram(), false)
+  const stream = new CoreIndexStream(core, createStateStore(), false)
   const multi = new MultiCoreIndexStream([stream])
   multi.on('error', () => {})
   let emitted = 0
@@ -45,8 +49,8 @@ test("'destroying' is emitted synchronously when a source starts dying", async (
 
 test('addStream() after destroy() throws', async () => {
   const [coreA, coreB] = await createMultiple(2)
-  const streamA = new CoreIndexStream(coreA, () => new ram(), false)
-  const streamB = new CoreIndexStream(coreB, () => new ram(), false)
+  const streamA = new CoreIndexStream(coreA, createStateStore(), false)
+  const streamB = new CoreIndexStream(coreB, createStateStore(), false)
   const multi = new MultiCoreIndexStream([streamA])
   multi.on('error', () => {})
   multi.destroy(new Error('pipeline error'))

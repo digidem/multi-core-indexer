@@ -22,18 +22,7 @@
     // mapped explicitly rather than picked up from `typeRoots`.
     "paths": {
       "big-sparse-array": ["./vendor/types/big-sparse-array/index.d.ts"],
-      "hypercore": [
-        "./node_modules/@digidem/types/vendor/hypercore/index.d.ts"
-      ],
-      "random-access-file": [
-        "./node_modules/@digidem/types/vendor/random-access-file/index.d.ts"
-      ],
-      "random-access-memory": [
-        "./node_modules/@digidem/types/vendor/random-access-memory/index.d.ts"
-      ],
-      "random-access-storage": [
-        "./node_modules/@digidem/types/vendor/random-access-storage/index.d.ts"
-      ]
+      "hypercore": ["./node_modules/@digidem/types/vendor/hypercore/index.d.ts"]
     }
   },
   "include": ["index.js", "lib"]

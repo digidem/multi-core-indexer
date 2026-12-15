@@ -17,6 +17,9 @@ guarantee of ordering, so the indexer needs to be able to index unordered data.
 Sparse hypercores are supported, and undownloaded entries in the hypercore will
 be indexed when they are downloaded.
 
+Index state is kept in a store you pass in. The module ships one for SQLite,
+so the state can live in the same database as your index.
+
 Hypercores are treated as append-only: if a hypercore is truncated, blocks
 appended in place of the removed ones are not indexed.
 
@@ -46,17 +49,27 @@ This is an [ES module](https://nodejs.org/api/esm.html). CommonJS consumers can
 
 ```js
 import Hypercore from 'hypercore'
+import Database from 'better-sqlite3'
 import MultiCoreIndexer from 'multi-core-indexer'
+import { createSqliteStateStore } from 'multi-core-indexer/sqlite.js'
 
-async function batch(entries) {
-  for (const { key, block, index } of entries) {
-    console.log(`Block ${index} of core ${key.toString('hex')} is ${block}`)
+const db = new Database('./index.db')
+db.pragma('journal_mode = WAL')
+db.exec('CREATE TABLE IF NOT EXISTS blocks (key BLOB, idx INTEGER, block BLOB)')
+const insertBlock = db.prepare('INSERT INTO blocks VALUES (?, ?, ?)')
+
+const batch = db.transaction((entries) => {
+  for (const { key, index, block } of entries) {
+    insertBlock.run(key, index, block)
   }
-}
+})
 
 const cores = [new Hypercore('./core1'), new Hypercore('./core2')]
 
-const indexer = new MultiCoreIndexer(cores, { storage: './index-state', batch })
+const indexer = new MultiCoreIndexer(cores, {
+  batch: async (entries) => batch(entries),
+  stateStore: createSqliteStateStore(db),
+})
 
 await indexer.idle()
 ```
@@ -85,31 +98,59 @@ _Required_\
 Type: `(entries: Array<{ key: Buffer, block: Buffer | string | Json, index: number }>) => Promise<void>`
 
 Called with an array of entries as they are read from the hypercores. The next
-batch will not be called until `batch()` resolves. Entries will be queued (and
-batched) as fast as they can be read, up to `opts.maxBatch`. `block` is the
-block of data from the hypercore, `key` is the public key where the `block` is
-from, and `index` is the index of the `block` within the hypercore.
+batch will not be called until `batch()` resolves, and its index state has been
+written. Entries will be queued (and batched) as fast as they can be read, up
+to `opts.maxBatch`. `block` is the block of data from the hypercore, `key` is
+the public key where the `block` is from, and `index` is the index of the
+`block` within the hypercore.
 
-**Note:** Delivery to `batch` is at-least-once: entries that were in an
-unfinished batch when the indexer was closed, or when an error occurred, are
-delivered again on the next start. `batch` must therefore be idempotent. If
-`batch` rejects, the indexer emits an `'error'` event and closes itself (see
-`indexer.on('error', handler)` below).
+**Note:** Delivery to `batch` is at-least-once: entries in a batch that
+finished, but whose index state was not written (because the process was
+killed in between, or the write failed), are delivered again on the next
+start. `batch` must therefore be idempotent. If `batch` rejects, the indexer
+emits an `'error'` event and closes itself (see `indexer.on('error', handler)`
+below), and its entries are not marked as indexed.
 
-#### opts.storage
+#### opts.stateStore
 
 _Required_\
-Type: `string | (name: string) => RandomAccessStorage`
+Type: `{ read(discoveryKey: Buffer): Iterable<{ page: number, bits: Buffer }> | Promise<…>, write(rows: Array<{ discoveryKey: Buffer, page: number, bits: Buffer }>): void | Promise<void>, delete(discoveryKey: Buffer): void | Promise<void> }`
 
-Where to store the index state of each hypercore (a bitfield of the blocks that
-have been indexed). Either the path of a folder, or a function that returns a
-[random-access-storage](https://github.com/random-access-storage) instance for
-a given name. The name is derived from the hypercore's discovery key and
-includes `/` separators, e.g. `1e/2e/1e2ea009…`.
+Where the index state of each hypercore (a bitfield of the blocks that have
+been indexed) is kept, in pages of 32,768 blocks. `read` returns every page
+saved for a hypercore, none if it has never been indexed. `write` saves pages,
+replacing any saved page with the same `discoveryKey` and `page`. `delete`
+removes every page of a hypercore, for `opts.reindex` and `indexer.unlink()`.
+A page's bits are 1024 32-bit words in the platform's byte order: 4096 bytes.
 
-Index state is written after each call to `batch` resolves, so it survives the
-process being killed. The write follows the `idle` event rather than preceding
-it.
+The indexer calls `write` with the pages that changed after each call to
+`batch` resolves, so the state survives the process being killed. The write
+follows the `idle` event rather than preceding it, and is awaited before the
+next batch.
+
+#### createSqliteStateStore(db, opts)
+
+```js
+import { createSqliteStateStore } from 'multi-core-indexer/sqlite.js'
+```
+
+A state store in a SQLite database: a
+[better-sqlite3](https://github.com/WiseLibs/better-sqlite3) `Database`, or
+anything with the same `exec`, `prepare` and `transaction` methods. It creates
+its table if it does not exist, named `opts.tableName` (default
+`multi_core_indexer_state`). Each `write` is its own transaction; in WAL mode,
+transactions on one connection become durable in order, so a batch's state is
+never saved without what `batch` wrote before it.
+
+It also has `deleteAll()`, which is synchronous, so that wiping your index and
+its state can be one transaction:
+
+```js
+db.transaction(() => {
+  db.exec('DELETE FROM blocks')
+  stateStore.deleteAll()
+})()
+```
 
 #### opts.reindex
 
@@ -117,7 +158,9 @@ _Optional_\
 Type: `boolean`
 
 If `true`, the cores, and any new ones that are added, will be reindexed from
-scratch.
+scratch: their state is deleted from `opts.stateStore` when they are opened.
+To wipe an index and its state together, use `deleteAll()` on the SQLite store
+instead.
 
 #### opts.maxBatch
 
@@ -158,8 +201,9 @@ errored.
 
 ### indexer.close()
 
-Stop the indexer and flush index state to storage. This will not close the
-underlying storage - it is up to the consumer to do that.
+Stop the indexer. A batch in flight finishes first, and its index state is
+written. This does not close the state store - it is up to the consumer to do
+that.
 
 No-op if called more than once: returns the same promise as the first call.
 Also safe to call (and resolves) after the indexer has closed itself due to an
@@ -167,7 +211,7 @@ error.
 
 ### indexer.unlink()
 
-Unlink all index files.
+Delete the index state of every hypercore from `opts.stateStore`.
 
 This should only be called after `close()` has resolved, and rejects with an
 error with code `INDEXER_NOT_CLOSED` if not.
@@ -219,11 +263,12 @@ _Required_\
 Type: `(err: Error) => void`
 
 Emitted when the batch function rejects (`BATCH_ERROR`), a core read fails
-(`HYPERCORE_ERROR`), or reading or writing index state storage fails
+(`HYPERCORE_ERROR`), or reading, writing or deleting index state fails
 (`STORAGE_ERROR`) — see [Errors](#errors); the underlying error is available
 as `err.cause`. Errors are not recoverable within the instance: the indexer
 closes itself (pending `idle()` promises reject, `close()` still resolves),
-and indexing can be resumed by creating a new indexer with the same storage.
+and indexing can be resumed by creating a new indexer with the same state
+store.
 An exception thrown by one of your own event listeners (e.g. `'index-state'`)
 will also surface here, unwrapped and without a `code`. As with any Node
 `EventEmitter`, if no `'error'` listener is attached the error is thrown as
@@ -254,7 +299,7 @@ indexer.on('error', (err) => {
 | `INDEXER_NOT_CLOSED` | Cannot unlink until fully closed             | `unlink()` called before `close()` has fully resolved     |
 | `BATCH_ERROR`        | The batch function threw or rejected         | Your `batch` function threw or rejected                   |
 | `HYPERCORE_ERROR`    | Error reading from a hypercore               | A hypercore failed to become ready or a block read failed |
-| `STORAGE_ERROR`      | Error reading or writing index state storage | Reading or writing the persisted index bitfield failed    |
+| `STORAGE_ERROR`      | Error reading or writing index state storage | `opts.stateStore` failed to read, write or delete         |
 
 `BATCH_ERROR`, `HYPERCORE_ERROR` and `STORAGE_ERROR` identify the source of an
 error delivered via the `'error'` event (or, for `STORAGE_ERROR`, rejecting

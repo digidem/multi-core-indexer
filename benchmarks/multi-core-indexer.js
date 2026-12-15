@@ -1,14 +1,18 @@
 // @ts-check
 // Time to index a set of cores shaped like a CoMapeo project: many small
 // cores and a few large ones, on disk. Reports a first run (nothing indexed),
-// and a restart (everything already indexed).
+// and a restart (everything already indexed). Index state is kept in SQLite,
+// through the shipped state store.
 //
 //   node benchmarks/multi-core-indexer.js
 //   SMALL=500 LARGE=5 LARGE_LEN=20000 node benchmarks/multi-core-indexer.js
 import Hypercore from 'hypercore'
+import Database from 'better-sqlite3'
+import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import MultiCoreIndexer from '../index.js'
 import { createTempDir } from '../test/helpers/index.js'
+import { createSqliteStateStore } from '../lib/sqlite.js'
 
 const SMALL = Number(process.env.SMALL ?? 90)
 const SMALL_LEN = Number(process.env.SMALL_LEN ?? 20)
@@ -37,7 +41,9 @@ for (let i = 0; i < SMALL + LARGE; i++) {
   cores.push(core)
 }
 
-const storage = createTempDir()
+const db = new Database(path.join(createTempDir(), 'state.db'))
+db.pragma('journal_mode = WAL')
+const stateStore = createSqliteStateStore(db)
 
 /** @param {string} label */
 async function run(label) {
@@ -45,7 +51,7 @@ async function run(label) {
   let batches = 0
   const start = performance.now()
   const indexer = new MultiCoreIndexer(cores, {
-    storage,
+    stateStore,
     maxBatch: MAX_BATCH,
     batch: async (data) => {
       entries += data.length
@@ -67,3 +73,4 @@ console.log(`${cores.length} cores, ${total} blocks of ${BLOCK_BYTES} bytes`)
 await run('first run')
 await run('restart')
 await Promise.all(cores.map((core) => core.close()))
+db.close()

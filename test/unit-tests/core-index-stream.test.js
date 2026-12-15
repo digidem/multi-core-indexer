@@ -2,7 +2,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import ram from 'random-access-memory'
 import Hypercore from 'hypercore'
 import { CoreIndexStream } from '../../lib/core-index-stream.js'
 import {
@@ -13,6 +12,7 @@ import {
   replicate,
   generateFixture,
   throttledDrain,
+  createStateStore,
 } from '../helpers/index.js'
 
 // Cores are backed by RocksDB storage: close them after each test so native
@@ -20,28 +20,19 @@ import {
 test.afterEach(() => closeCreatedCores())
 
 test('destroy before open', async () => {
-  let storageCreated = false
-  function createStorage() {
-    storageCreated = true
-    return new ram()
+  let stateRead = false
+  const stateStore = {
+    ...createStateStore(),
+    read() {
+      stateRead = true
+      return []
+    },
   }
   const a = trackCore(new Hypercore(createTempDir()))
-  const stream = new CoreIndexStream(a, createStorage, false)
+  const stream = new CoreIndexStream(a, stateStore, false)
   stream.destroy()
   await once(stream, 'close')
-  assert.equal(storageCreated, false, 'storage never created')
-})
-
-test('unlink before open', async () => {
-  let storageCreated = false
-  function createStorage() {
-    storageCreated = true
-    return new ram()
-  }
-  const core = trackCore(new Hypercore(createTempDir()))
-  const stream = new CoreIndexStream(core, createStorage, false)
-  await stream.unlink()
-  assert.equal(storageCreated, true, 'storage was created')
+  assert.equal(stateRead, false, 'state never read')
 })
 
 test("'indexing' and 'drained' events are paired", async () => {
@@ -52,7 +43,7 @@ test("'indexing' and 'drained' events are paired", async () => {
 
   replicate(a, b)
 
-  const stream = new CoreIndexStream(b, () => new ram(), false)
+  const stream = new CoreIndexStream(b, createStateStore(), false)
   let indexingEvents = 0
   let idleEvents = 0
   stream.on('indexing', () => {
@@ -96,7 +87,7 @@ test('Core closed while reads are pending: blocks are skipped without error', as
     closePromise ??= a.close()
     return originalGet(index, opts)
   }
-  const stream = new CoreIndexStream(a, () => new ram(), false)
+  const stream = new CoreIndexStream(a, createStateStore(), false)
   t.after(() => stream.destroy())
   /** @type {Error[]} */
   const errors = []
